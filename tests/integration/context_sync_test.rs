@@ -101,7 +101,7 @@ mod tests {
         let mut backups = fs::read_dir(home.join(".codex"))?
             .filter_map(Result::ok)
             .map(|e| e.path())
-            .filter(|p| p != &file);
+            .filter(|p| p.extension().is_some_and(|ext| ext == "bak"));
         let backup = backups.next().expect("backup");
         ensure!(fs::read(&backup)? == before);
         ensure!(fs::metadata(backup)?.permissions().mode() & 0o777 == 0o600);
@@ -252,6 +252,23 @@ mod tests {
             .env("OPENCODE_CONFIG_DIR", home.join(".gemini"))
             .assert()
             .success();
+        Ok(())
+    }
+
+    #[test]
+    fn configured_opencode_readers_cannot_import_private_rules() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "claude-code")?;
+        sync(home, "opencode").assert().success();
+        for pattern in ["~/.claude/CLAUDE.md", "~/.claude/*.md", "**/CLAUDE.md"] {
+            fs::write(
+                home.join(".config/opencode/opencode.jsonc"),
+                format!(r#"{{"instructions":["{pattern}"]}}"#),
+            )?;
+            sync(home, "claude").assert().code(2);
+            ensure!(!home.join(".claude").exists());
+        }
         Ok(())
     }
 

@@ -9,7 +9,6 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 
 const START: &str = "<!-- claudius:managed:start -->";
 const END: &str = "<!-- claudius:managed:end -->";
@@ -301,6 +300,96 @@ fn gemini_readers(home: &Path, settings: &BTreeSet<PathBuf>) -> Result<BTreeSet<
     Ok(readers)
 }
 
+fn opencode_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
+    let cwd = std::env::current_dir()?;
+    let mut dirs = vec![
+        agent_paths::opencode_config_dir(home),
+        agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode"),
+        home.join(".opencode"),
+        PathBuf::from("/etc/opencode"),
+    ];
+    for parent in cwd.ancestors() {
+        dirs.extend([parent.to_path_buf(), parent.join(".opencode")]);
+        if parent == home {
+            break;
+        }
+    }
+    let mut paths = BTreeSet::new();
+    for dir in dirs {
+        for file in ["opencode.json", "opencode.jsonc", "config.json"] {
+            if file != "config.json" || dir.ends_with("opencode") {
+                paths.insert(dir.join(file));
+            }
+        }
+    }
+    if let Some(file) = std::env::var_os("OPENCODE_CONFIG") {
+        paths.insert(cwd.join(file));
+    }
+    Ok(paths)
+}
+
+fn check_instructions(
+    home: &Path,
+    base: &Path,
+    mut json: String,
+    targets: &[Target],
+) -> Result<()> {
+    json_strip_comments::strip_comments_in_place(&mut json).context("Invalid OpenCode settings")?;
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
+    let Some(list) = value.get("instructions") else {
+        return Ok(());
+    };
+    for item in list.as_array().context("Expected OpenCode instructions array")? {
+        let name = item.as_str().context("Invalid OpenCode instruction")?;
+        if name.starts_with("https://") || name.starts_with("http://") {
+            continue;
+        }
+        // A wildcard can select a symlink or a file created by this sync.
+        // Refuse unbounded readers instead of expanding only today's matches.
+        ensure!(
+            !name.contains(['*', '?', '[', '{', '$', '!', '\\', '(']),
+            "Cannot isolate OpenCode instruction pattern"
+        );
+        let cwd = std::env::current_dir()?;
+        let mut paths = Vec::new();
+        if let Some(rest) = name.strip_prefix("~/") {
+            paths.push(home.join(rest));
+        } else {
+            paths.push(base.join(name));
+            paths.extend(cwd.ancestors().map(|dir| dir.join(name)));
+        }
+        for path in paths {
+            let resolved = resolve_reader(&path, &mut 40)?;
+            for target in targets.iter().filter(|t| t.agent != "opencode") {
+                ensure!(
+                    !overlaps(&resolved, &target.path) && !overlaps(&path, &target.path),
+                    "OpenCode instructions overlap another agent"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_opencode(home: &Path, targets: &[Target], files: &BTreeSet<PathBuf>) -> Result<()> {
+    if targets.iter().all(|t| t.agent == "opencode") {
+        return Ok(());
+    }
+    for file in files {
+        if metadata(file)?.is_none() {
+            continue;
+        }
+        let mut json = String::new();
+        open_regular(&file.canonicalize()?)?.read_to_string(&mut json)?;
+        check_instructions(home, file.parent().context("Invalid config path")?, json, targets)?;
+    }
+    if let Ok(json) = std::env::var("OPENCODE_CONFIG_CONTENT") {
+        check_instructions(home, &std::env::current_dir()?, json, targets)?;
+    }
+    Ok(())
+}
+
 fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Result<()> {
     for (index, target) in targets.iter().enumerate() {
         ensure!(
@@ -339,7 +428,9 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
             }
         }
     }
-    check_sources(home, root, targets, settings)
+    let files = opencode_settings(home)?;
+    check_opencode(home, targets, &files)?;
+    check_sources(home, root, targets, settings.into_iter().chain(files).collect())
 }
 
 fn check_sources(
@@ -355,8 +446,6 @@ fn check_sources(
         crate::app_config::AppConfig::config_path()?,
         agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"),
         agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
-        agent_paths::opencode_config_dir(home).join("opencode.json"),
-        agent_paths::opencode_config_dir(home).join("opencode.jsonc"),
     ]
     .into_iter()
     .chain(settings)
@@ -420,21 +509,30 @@ fn snapshot(path: &Path) -> Result<Option<Snapshot>> {
     }
     let Some(meta) = metadata(path)? else { return Ok(None) };
     ensure!(meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o7000 == 0, "Unsafe target file");
-    let mut file = open_regular(path)?;
+    let file = open_regular(path)?;
     let opened = file.metadata()?;
     ensure!(
         (meta.dev(), meta.ino()) == (opened.dev(), opened.ino()),
         "Target changed during inspection"
     );
+    inspect(file, path).map(Some)
+}
+
+fn inspect(mut file: fs::File, path: &Path) -> Result<Snapshot> {
+    let opened = file.metadata()?;
+    ensure!(
+        opened.is_file() && opened.nlink() == 1 && opened.mode() & 0o7000 == 0,
+        "Unsafe target file"
+    );
     let label = check_access(&file, path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    Ok(Some(Snapshot {
+    Ok(Snapshot {
         bytes,
         mode: opened.mode() & 0o777,
         label,
         owner: Some((opened.uid(), opened.gid())),
-    }))
+    })
 }
 
 fn has_block(path: &Path) -> Result<bool> {
@@ -486,6 +584,11 @@ fn headings(markdown: &str) -> BTreeSet<String> {
             Event::Text(text) | Event::Code(text) => {
                 if let Some(title) = &mut current {
                     title.push_str(&text);
+                }
+            },
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(title) = &mut current {
+                    title.push(' ');
                 }
             },
             Event::End(TagEnd::Heading(_)) => {
@@ -611,113 +714,161 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
     Ok((old.as_ref() != Some(&next)).then_some(Change { target, old, next }))
 }
 
-fn stage(path: &Path, content: &Snapshot) -> Result<NamedTempFile> {
-    let parent = path.parent().context("Missing target directory")?;
-    fs::create_dir_all(parent)?;
-    let mut file = NamedTempFile::new_in(parent)?;
-    let label = check_access(file.as_file(), file.path())?;
+// Bind every mutation to the directory opened without following links.
+fn pin(path: &Path, create: bool) -> Result<fs::File> {
+    use rustix::fs::{mkdirat, openat, Mode, OFlags};
+    let mut dir = fs::File::open("/")?;
+    ensure!(path.is_absolute(), "Expected absolute directory");
+    let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for component in path.components().skip(1) {
+        let Component::Normal(name) = component else { bail!("Unsafe directory component") };
+        dir = match openat(&dir, name, flags, Mode::empty()) {
+            Err(rustix::io::Errno::NOENT) if create => {
+                match mkdirat(&dir, name, Mode::RWXU) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {},
+                    Err(e) => return Err(e.into()),
+                }
+                openat(&dir, name, flags, Mode::empty())?
+            },
+            other => other?,
+        }
+        .into();
+    }
+    Ok(dir)
+}
+
+fn copy_at(
+    dir: &fs::File,
+    path: &Path,
+    suffix: &str,
+    content: &Snapshot,
+    mode: u32,
+) -> Result<PathBuf> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let name = PathBuf::from(format!(".claudius-context-{:032x}.{suffix}", fastrand::u128(..)));
+    let mut file: fs::File = openat(
+        dir,
+        &name,
+        OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDWR,
+        Mode::RUSR | Mode::WUSR,
+    )?
+    .into();
+    let local = path.with_file_name(&name);
+    let label = check_access(&file, &local)?;
     if let Some(owner) = content.owner {
         ensure!(label == content.label, "Cannot preserve SELinux label");
-        let meta = file.as_file().metadata()?;
+        let meta = file.metadata()?;
         ensure!(owner == (meta.uid(), meta.gid()), "Cannot preserve target ownership");
     }
     file.write_all(&content.bytes)?;
-    file.as_file().set_permissions(fs::Permissions::from_mode(content.mode))?;
-    file.as_file().sync_all()?;
-    Ok(file)
+    file.set_permissions(fs::Permissions::from_mode(mode))?;
+    file.sync_all()?;
+    Ok(name)
 }
 
-// Keep the displaced inode until its actual contents have been checked.
-// Disarm tempfile cleanup before exchanging: an error must never unlink
-// another writer's file. Leave a recovery path on a second conflict.
-fn exchange(
-    path: &Path,
-    staged: NamedTempFile,
-    expected: &Snapshot,
-    replacement: &Snapshot,
-) -> Result<()> {
-    use rustix::fs::{renameat_with, RenameFlags, CWD};
-    let (_, saved) = staged.keep()?;
-    let swap = || renameat_with(CWD, &saved, CWD, path, RenameFlags::EXCHANGE);
-    swap().with_context(|| format!("Cannot exchange files, staged copy at {}", saved.display()))?;
-    let matches = |p: &Path, value: &Snapshot| snapshot(p).is_ok_and(|s| s.as_ref() == Some(value));
-    if matches(&saved, expected) {
-        fs::remove_file(&saved)?;
-        return Ok(());
-    }
-    if matches(path, replacement) && swap().is_ok() && matches(&saved, replacement) {
-        fs::remove_file(&saved)?;
-        bail!("Concurrent edit restored");
-    }
-    bail!("Concurrent edit during exchange, inspect {}", saved.display())
+struct Pending<'a> {
+    change: &'a Change,
+    dir: fs::File,
+    name: &'a Path,
+    saved: PathBuf,
+    installed: Snapshot,
 }
 
-impl Change {
-    fn apply(&self, staged_file: NamedTempFile, replacement: &Snapshot) -> Result<()> {
-        let path = &self.target.path;
-        ensure!(snapshot(path)? == self.old, "Target changed during sync");
-        if let Some(old) = &self.old {
-            exchange(path, staged_file, old, replacement)?;
+fn read_at(dir: &fs::File, path: &Path, name: &Path) -> Result<Option<Snapshot>> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let file: fs::File = match openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        result => result?.into(),
+    };
+    inspect(file, &path.with_file_name(name)).map(Some)
+}
+
+impl<'a> Pending<'a> {
+    fn stage(change: &'a Change, backup: bool) -> Result<Self> {
+        let path = &change.target.path;
+        let dir = pin(path.parent().context("Missing parent")?, true)?;
+        let name = Path::new(path.file_name().context("Missing filename")?);
+        let saved = copy_at(&dir, path, "recovery", &change.next, change.next.mode)?;
+        let installed = read_at(&dir, path, &saved)?.context("Missing staged file")?;
+        let pending = Self { change, dir, name, saved, installed };
+        pending.check_route()?;
+        if let Some(old) = change.old.as_ref().filter(|_| backup) {
+            copy_at(&pending.dir, path, "bak", old, 0o600)?;
+        }
+        Ok(pending)
+    }
+
+    fn check_route(&self) -> Result<()> {
+        let parent = self.change.target.path.parent().context("Missing parent")?;
+        let actual = pin(parent, false)?.metadata()?;
+        let original = self.dir.metadata()?;
+        ensure!(
+            (actual.dev(), actual.ino()) == (original.dev(), original.ino()),
+            "Target directory changed"
+        );
+        Ok(())
+    }
+
+    fn matches(&self, name: &Path, expected: Option<&Snapshot>) -> bool {
+        read_at(&self.dir, &self.change.target.path, name).is_ok_and(|v| v.as_ref() == expected)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        use rustix::fs::{renameat_with, RenameFlags};
+        let flags = if self.change.old.is_some() {
+            RenameFlags::EXCHANGE
         } else {
-            staged_file.persist_noclobber(path)?;
+            RenameFlags::NOREPLACE
+        };
+        renameat_with(&self.dir, from, &self.dir, to, flags)?;
+        Ok(())
+    }
+
+    fn recovery(&self) -> PathBuf {
+        self.change.target.path.with_file_name(&self.saved)
+    }
+
+    fn publish(&self) -> Result<()> {
+        self.check_route()?;
+        ensure!(self.matches(self.name, self.change.old.as_ref()), "Target changed during sync");
+        ensure!(self.matches(&self.saved, Some(&self.installed)), "Staged content changed");
+        self.rename(&self.saved, self.name)?;
+        // Never unlink displaced files: an editor can still hold the inode.
+        if self.check_route().is_err() || !self.matches(&self.saved, self.change.old.as_ref()) {
+            self.restore().context("Replacement installed, automatic recovery failed")?;
+            bail!("Directory or content changed during exchange, restored displaced entry");
         }
         Ok(())
     }
 
-    fn rollback(&self, installed: &Snapshot) -> Result<()> {
-        use rustix::fs::{renameat_with, RenameFlags, CWD};
-        let path = &self.target.path;
+    fn restore(&self) -> Result<()> {
         ensure!(
-            snapshot(path)?.as_ref() == Some(installed),
+            self.matches(self.name, Some(&self.installed)),
             "Concurrent modification during rollback"
         );
-        if let Some(old) = &self.old {
-            exchange(path, stage(path, old)?, installed, old)?;
-        } else {
-            let dir = tempfile::tempdir_in(path.parent().context("Missing parent")?)?.keep();
-            let saved = dir.join("displaced");
-            renameat_with(CWD, path, CWD, &saved, RenameFlags::NOREPLACE)?;
-            if !snapshot(&saved).is_ok_and(|s| s.as_ref() == Some(installed)) {
-                renameat_with(CWD, &saved, CWD, path, RenameFlags::NOREPLACE)
-                    .with_context(|| format!("Concurrent edit retained at {}", saved.display()))?;
-                fs::remove_dir(dir)?;
-                bail!("Concurrent edit restored during rollback");
-            }
-            fs::remove_file(saved)?;
-            fs::remove_dir(dir)?;
+        self.rename(self.name, &self.saved)?;
+        if !self.matches(&self.saved, Some(&self.installed)) {
+            self.rename(&self.saved, self.name)?;
+            bail!("Concurrent edit restored during rollback");
         }
         Ok(())
     }
 }
 
-fn apply(changes: &[Change], backup: bool) -> Result<()> {
-    let mut staged = Vec::new();
-    for change in changes {
-        let path = &change.target.path;
-        let staged_target = stage(path, &change.next)?;
-        let installed = snapshot(staged_target.path())?.context("Missing staged target")?;
-        staged.push((staged_target, installed));
-        if let Some(old) = change.old.as_ref().filter(|_| backup) {
-            let mut file = tempfile::Builder::new()
-                .prefix(".claudius-context-")
-                .suffix(".bak")
-                .tempfile_in(path.parent().context("Missing parent")?)?;
-            ensure!(
-                check_access(file.as_file(), file.path())? == old.label,
-                "Cannot preserve backup label"
-            );
-            file.write_all(&old.bytes)?;
-            file.as_file().sync_all()?;
-            file.keep()?;
-        }
-    }
-    let mut written: Vec<(&Change, Snapshot)> = Vec::new();
-    for (change, (staged_file, installed)) in changes.iter().zip(staged) {
-        if let Err(error) = change.apply(staged_file, &installed) {
+fn apply(changes: &[Change], backup: bool) -> Result<Vec<PathBuf>> {
+    let staged = changes.iter().map(|c| Pending::stage(c, backup)).collect::<Result<Vec<_>>>()?;
+    let mut written: Vec<&Pending<'_>> = Vec::new();
+    for pending in &staged {
+        if let Err(error) = pending.publish() {
             let mut failures = Vec::new();
-            for (prev, prior) in written.iter().rev() {
-                if let Err(reason) = prev.rollback(prior) {
-                    failures.push(format!("{}: {reason:#}", prev.target.path.display()));
+            for prev in written.iter().rev() {
+                if let Err(reason) = prev.restore() {
+                    failures.push(format!("{}: {reason:#}", prev.recovery().display()));
                 }
             }
             let detail = if failures.is_empty() {
@@ -726,19 +877,40 @@ fn apply(changes: &[Change], backup: bool) -> Result<()> {
                 format!("rollback failed for {}", failures.join(", "))
             };
             return Err(error).with_context(|| {
-                format!("Context update failed for {}: {detail}", change.target.agent)
+                format!(
+                    "Context update failed for {}: {detail}, inspect {}",
+                    pending.change.target.agent,
+                    staged
+                        .iter()
+                        .map(|p| p.recovery().display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             });
         }
-        written.push((change, installed));
+        written.push(pending);
     }
-    Ok(())
+    Ok(staged
+        .iter()
+        .filter(|p| p.change.old.is_some())
+        .map(Pending::recovery)
+        .collect())
+}
+
+/// Results of global context synchronization.
+#[derive(Debug)]
+pub struct SyncReport {
+    /// Agent files that changed or would change.
+    pub agents: Vec<&'static str>,
+    /// Displaced files retained for writers with open handles.
+    pub recovery: Vec<PathBuf>,
 }
 
 /// Return agents whose global context differs, applying changes unless previewing.
 ///
 /// # Errors
 /// Returns an error on unsafe input, malformed markers or a failed write.
-pub fn sync(args: &SyncContextArgs) -> Result<Vec<&'static str>> {
+pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
     let base = directories::BaseDirs::new().context("Missing home directory")?;
     let home = base.home_dir().canonicalize()?;
     let root = Config::get_config_dir()?;
@@ -761,15 +933,25 @@ pub fn sync(args: &SyncContextArgs) -> Result<Vec<&'static str>> {
             changes.push(change);
         }
     }
-    if !args.check && !args.dry_run {
-        apply(&changes, args.backup)?;
-    }
-    Ok(changes.iter().map(|c| c.target.agent).collect())
+    let recovery = if args.check || args.dry_run {
+        Vec::new()
+    } else {
+        apply(&changes, args.backup)?
+    };
+    Ok(SyncReport { agents: changes.iter().map(|c| c.target.agent).collect(), recovery })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiline_headings_keep_word_boundaries() {
+        for old in [b"First\nSecond\n===".as_slice(), b"First  \nSecond\n==="] {
+            assert!(merge(old, "# First Second").is_err());
+            assert!(merge(old, "# FirstSecond").is_ok());
+        }
+    }
 
     #[test]
     fn reject_ambiguous_boundaries() {
@@ -787,6 +969,36 @@ mod tests {
     }
 
     #[test]
+    fn publication_pins_parent_and_retains_open_inode() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let parent = root.join("parent");
+        let moved = root.join("moved");
+        fs::create_dir(&parent)?;
+        let path = parent.join("test");
+        let mut writer = fs::File::create(&path)?;
+        if rustix::fs::flistxattr_query(&writer) == Err(rustix::io::Errno::NOTSUP) {
+            return Ok(());
+        }
+        let target = Target { path: path.clone(), agent: "codex", common: true };
+        let change = plan(&root, &root, target, &["rule".to_owned()])?.context("Missing change")?;
+        let pending = Pending::stage(&change, false)?;
+        fs::rename(&parent, &moved)?;
+        symlink(&root, &parent)?;
+        ensure!(pending.publish().is_err());
+        ensure!(!root.join("test").exists());
+        fs::remove_file(&parent)?;
+        fs::rename(&moved, &parent)?;
+        pending.publish()?;
+        writer.write_all(b"late edit")?;
+        ensure!(fs::read(pending.recovery())? == b"late edit");
+        pending.restore()?;
+        ensure!(fs::read(path)? == b"late edit");
+        Ok(())
+    }
+
+    #[test]
     fn rollback_preserves_concurrent_edit() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
@@ -799,12 +1011,6 @@ mod tests {
             ensure!(fs::read_to_string(&first)? == "original");
             return Ok(());
         }
-        let before = snapshot(&first)?.context("missing original")?;
-        let staged = stage(&first, &before)?;
-        fs::write(&first, "edited during exchange")?;
-        ensure!(exchange(&first, staged, &before, &before).is_err());
-        ensure!(fs::read_to_string(&first)? == "edited during exchange");
-        fs::write(&first, "original")?;
         let mut changes = Vec::new();
         for path in [first.clone(), root.join("new"), last.clone()] {
             let target = Target { path, agent: "codex", common: true };

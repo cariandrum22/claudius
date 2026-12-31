@@ -324,6 +324,7 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
+ "fastrand",
  "json-strip-comments",
  "pprof",
  "predicates",

@@ -603,7 +603,9 @@ The same name restrictions apply. The CLI rejects `gemini/` private rules becaus
 the file is shared. Before adding Claude-only rules to the default Claude file,
 run `claudius context sync --global --agent opencode` and keep its native
 instruction file in place. Without it, OpenCode can read Claude instructions
-as a fallback. Keep private sources available: if a previously managed
+as a fallback. Sync checks local OpenCode instruction paths from global and
+workspace settings. Wildcards and dynamic instruction expressions cannot
+be bounded reliably and stop cross-agent sync. Keep private sources available: if a previously managed
 private rule disappears, sync stops. Review its marked entry locally before
 intentional removal. Private output requires mode 0600.
 
@@ -622,8 +624,11 @@ ambiguous paths that differ only in ASCII letter case.
 Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
 changed existing file. Sync prepares all replacements first, then renames
 each atomically. Replacing existing files requires filesystem support for
-atomic exchange. Sync checks the displaced file before discarding it. If it
-cannot restore a concurrent edit safely, inspect the reported recovery path.
+atomic exchange. Sync retains the displaced file beside the target as
+`.claudius-context-*.recovery` even without `--backup`. An editor may still
+write to that file through an open handle. Rollback and interrupted staging
+can also leave recovery files. Treat these files as private. After closing
+editors and reconciling any edits, remove unneeded recovery files manually.
 On a write failure it attempts to restore earlier files.
 This cannot recover automatically from a process crash. Stop concurrent
 writers and inspect the backups before restoring any file manually.

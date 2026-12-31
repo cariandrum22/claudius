@@ -1969,10 +1969,13 @@ fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
         std::process::exit(2)
     });
     let preview = args.check || args.dry_run;
-    for agent in &report {
+    for path in report.recovery {
+        eprintln!("Retained displaced file at {}", path.display());
+    }
+    for agent in &report.agents {
         println!("{agent}: {}", if preview { "pending" } else { "updated" });
     }
-    println!("{}={}", if preview { "pending" } else { "changed" }, report.len());
-    anyhow::ensure!(!args.check || report.is_empty(), "Global context drift detected");
+    println!("{}={}", if preview { "pending" } else { "changed" }, report.agents.len());
+    anyhow::ensure!(!args.check || report.agents.is_empty(), "Global context drift detected");
     Ok(())
 }
