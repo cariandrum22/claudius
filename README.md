@@ -581,7 +581,10 @@ apply reports `changed=0` and preserves timestamps.
 | `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
 
 The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
-Reconcile any active Codex AGENTS.override.md before syncing Codex.
+Reconcile any active Codex `AGENTS.override.md` before syncing Codex.
+The generated Codex file, including handwritten content, must fit the
+configured `project_doc_max_bytes` budget (32 KiB by default). Sync checks
+the smallest explicit limit across the configuration layers and profiles it finds.
 Gemini keeps the default `GEMINI.md` in its discovery list even when a
 workspace changes the preferred filename. Sync uses that stable global file
 and checks filenames from system settings, user settings and the current

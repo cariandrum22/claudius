@@ -328,12 +328,11 @@ fn opencode_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
         agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode"),
         home.join(".opencode"),
         PathBuf::from("/etc/opencode"),
+        #[cfg(target_os = "macos")]
+        PathBuf::from("/Library/Application Support/opencode"),
     ];
     for parent in cwd.ancestors() {
         dirs.extend([parent.to_path_buf(), parent.join(".opencode")]);
-        if parent == home {
-            break;
-        }
     }
     let mut paths = BTreeSet::new();
     for dir in dirs {
@@ -349,20 +348,51 @@ fn opencode_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
     Ok(paths)
 }
 
+fn opencode_substitutions<'a>(
+    value: &'a serde_json::Value,
+    names: &mut Vec<&'a str>,
+) -> Result<()> {
+    match value {
+        serde_json::Value::String(text) => {
+            for tail in text.split("{file:").skip(1) {
+                let (file, _) = tail.split_once('}').context("Invalid file substitution")?;
+                ensure!(!file.trim().is_empty(), "Empty file substitution");
+                names.push(file.trim());
+            }
+        },
+        serde_json::Value::Array(items) => {
+            for item in items {
+                opencode_substitutions(item, names)?;
+            }
+        },
+        serde_json::Value::Object(entries) => {
+            for item in entries.values() {
+                opencode_substitutions(item, names)?;
+            }
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
 fn check_instructions(
     home: &Path,
     base: &Path,
     mut json: String,
     targets: &[PathBuf],
+    imports: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
     json_strip_comments::strip_comments_in_place(&mut json).context("Invalid OpenCode settings")?;
     let value: serde_json::Value =
         serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
-    let Some(list) = value.get("instructions") else {
-        return Ok(());
-    };
-    for item in list.as_array().context("Expected OpenCode instructions array")? {
-        let name = item.as_str().context("Invalid OpenCode instruction")?;
+    let mut names = Vec::new();
+    opencode_substitutions(&value, &mut names)?;
+    if let Some(list) = value.get("instructions") {
+        for item in list.as_array().context("Expected OpenCode instructions array")? {
+            names.push(item.as_str().context("Invalid OpenCode instruction")?);
+        }
+    }
+    for name in names {
         if name.starts_with("https://") || name.starts_with("http://") {
             continue;
         }
@@ -382,6 +412,7 @@ fn check_instructions(
         }
         for path in paths {
             let resolved = resolve_reader(&path, &mut 40)?;
+            imports.insert(path.clone());
             for target in targets {
                 ensure!(
                     !overlaps(&resolved, target) && !overlaps(&path, target),
@@ -393,19 +424,30 @@ fn check_instructions(
     Ok(())
 }
 
-fn check_opencode(home: &Path, targets: &[PathBuf], files: &BTreeSet<PathBuf>) -> Result<()> {
+fn check_opencode(
+    home: &Path,
+    targets: &[PathBuf],
+    files: &BTreeSet<PathBuf>,
+    imports: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
     for file in files {
         if metadata(file)?.is_none() {
             continue;
         }
         let mut json = String::new();
         open_regular(&file.canonicalize()?)?.read_to_string(&mut json)?;
-        check_instructions(home, file.parent().context("Invalid config path")?, json, targets)?;
+        check_instructions(
+            home,
+            file.parent().context("Invalid config path")?,
+            json,
+            targets,
+            imports,
+        )?;
     }
     if let Some(json) =
         std::env::var("OPENCODE_CONFIG_CONTENT").ok().filter(|s| !s.trim().is_empty())
     {
-        check_instructions(home, &std::env::current_dir()?, json, targets)?;
+        check_instructions(home, &std::env::current_dir()?, json, targets, imports)?;
     }
     Ok(())
 }
@@ -446,8 +488,33 @@ fn default_opencode(home: &Path) -> PathBuf {
     agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode/AGENTS.md")
 }
 
+#[derive(Default)]
+struct DocPolicy {
+    limit: Option<usize>,
+    fallback: BTreeSet<PathBuf>,
+}
+
+impl DocPolicy {
+    fn include(&mut self, table: &toml::Table) -> Result<()> {
+        if let Some(setting) = table.get("project_doc_max_bytes") {
+            let size =
+                usize::try_from(setting.as_integer().context("Invalid Codex instruction budget")?)?;
+            self.limit = Some(self.limit.map_or(size, |v| v.min(size)));
+        }
+        if let Some(setting) = table.get("project_doc_fallback_filenames") {
+            for entry in setting.as_array().context("Invalid fallback names")? {
+                let name = Path::new(entry.as_str().context("Invalid fallback name")?);
+                ensure!(name.file_name() == Some(name.as_os_str()), "Expected a fallback filename");
+                self.fallback.insert(name.to_path_buf());
+            }
+        }
+        Ok(())
+    }
+}
+
 fn codex_paths(
     home: &Path,
+    policy: &mut DocPolicy,
     settings: &mut BTreeSet<PathBuf>,
 ) -> Result<Vec<(&'static str, PathBuf)>> {
     let mut files = BTreeSet::from([
@@ -474,7 +541,10 @@ fn codex_paths(
         if metadata(&file)?.is_none() {
             continue;
         }
-        read_codex_layer(&file, home, &cwd, &mut readers)?;
+        read_codex_layer(&file, home, &cwd, &mut readers, policy)?;
+    }
+    for parent in cwd.ancestors() {
+        readers.extend(policy.fallback.iter().map(|name| ("workspace", parent.join(name))));
     }
     Ok(readers)
 }
@@ -484,6 +554,7 @@ fn read_codex_layer(
     home: &Path,
     cwd: &Path,
     readers: &mut Vec<(&'static str, PathBuf)>,
+    policy: &mut DocPolicy,
 ) -> Result<()> {
     let mut contents = String::new();
     open_regular(&file.canonicalize()?)?.read_to_string(&mut contents)?;
@@ -497,6 +568,7 @@ fn read_codex_layer(
             .into_iter()
             .flat_map(|profiles| profiles.values().filter_map(toml::Value::as_table)),
     ) {
+        policy.include(table)?;
         for key in ["model_instructions_file", "experimental_instructions_file"] {
             if let Some(setting) = table.get(key) {
                 let name = setting.as_str().context("Invalid Codex instruction filename")?;
@@ -584,6 +656,7 @@ fn check_paths(
     root: &Path,
     targets: &[Target],
     common: &str,
+    policy: &mut DocPolicy,
 ) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
     distinct_targets(targets)?;
     let mut settings = gemini_settings(home)?;
@@ -600,7 +673,7 @@ fn check_paths(
     let mut foreign = protected.clone();
     for (reader, file) in global_readers(home)
         .into_iter()
-        .chain(codex_paths(home, &mut settings)?)
+        .chain(codex_paths(home, policy, &mut settings)?)
         .chain(claude_rules(home, &mut settings)?)
         .chain([("workspace", agent_paths::claude_code_managed_dir().join("CLAUDE.md"))])
         .chain(workspace.into_iter().map(|p| ("workspace", p)))
@@ -630,7 +703,7 @@ fn check_paths(
     settings.insert(agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("AGENTS.md"));
     let files = opencode_settings(home)?;
     let destinations = protected.into_iter().collect::<Vec<_>>();
-    check_opencode(home, &foreign.into_iter().collect::<Vec<_>>(), &files)?;
+    check_opencode(home, &foreign.into_iter().collect::<Vec<_>>(), &files, &mut imports)?;
     check_sources(home, root, targets, settings.into_iter().chain(files).collect())?;
     Ok((imports, destinations))
 }
@@ -1027,7 +1100,13 @@ fn check_claude_fallback(home: &Path, target: &Target, common: &[String]) -> Res
     Ok(())
 }
 
-fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<Option<Change>> {
+fn plan(
+    home: &Path,
+    root: &Path,
+    target: Target,
+    common: &[String],
+    limit: usize,
+) -> Result<Option<Change>> {
     let old = snapshot(&target.path)?;
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
@@ -1060,6 +1139,10 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
     }
     let merged = merge(bytes, &pieces.join("\n\n"))?;
     ensure!(merged.len() <= 4_194_304, "Context import too large");
+    ensure!(
+        target.agent != "codex" || merged.len() <= limit,
+        "Codex instruction budget exceeded ({limit} bytes)"
+    );
     let next = Snapshot {
         bytes: merged,
         mode,
@@ -1098,7 +1181,7 @@ fn copy_at(
     suffix: &str,
     content: &Snapshot,
     mode: u32,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Snapshot)> {
     use rustix::fs::{openat, Mode, OFlags};
     let name = PathBuf::from(format!(".claudius-context-{:032x}.{suffix}", fastrand::u128(..)));
     let mut file: fs::File = openat(
@@ -1115,10 +1198,21 @@ fn copy_at(
         let meta = file.metadata()?;
         ensure!(owner == (meta.uid(), meta.gid()), "Cannot preserve target ownership");
     }
+    let original = file.metadata()?;
     file.write_all(&content.bytes)?;
     file.set_permissions(fs::Permissions::from_mode(mode))?;
     file.sync_all()?;
-    Ok(name)
+    let expected = Snapshot {
+        bytes: content.bytes.clone(),
+        mode,
+        owner: Some((original.uid(), original.gid())),
+        label,
+    };
+    ensure!(
+        read_at(dir, path, &name)?.as_ref() == Some(&expected),
+        "Copy differs from planned bytes or metadata"
+    );
+    Ok((name, expected))
 }
 
 struct Pending<'a> {
@@ -1148,8 +1242,7 @@ impl<'a> Pending<'a> {
         let path = &change.target.path;
         let dir = pin(path.parent().context("Missing parent")?, true)?;
         let name = Path::new(path.file_name().context("Missing filename")?);
-        let saved = copy_at(&dir, path, "recovery", &change.next, change.next.mode)?;
-        let installed = read_at(&dir, path, &saved)?.context("Missing staged file")?;
+        let (saved, installed) = copy_at(&dir, path, "recovery", &change.next, change.next.mode)?;
         let pending = Self { change, dir, name, saved, installed };
         pending.check_route()?;
         if let Some(old) = change.old.as_ref().filter(|_| backup) {
@@ -1193,6 +1286,14 @@ impl<'a> Pending<'a> {
         ensure!(self.matches(self.name, self.change.old.as_ref()), "Target changed during sync");
         ensure!(self.matches(&self.saved, Some(&self.installed)), "Staged content changed");
         self.rename(&self.saved, self.name)?;
+        self.verify_installed()
+    }
+
+    fn verify_installed(&self) -> Result<()> {
+        ensure!(
+            self.matches(self.name, Some(&self.installed)),
+            "Installed content or access metadata changed, inspect target and recovery path"
+        );
         // Never unlink displaced files: an editor can still hold the inode.
         if self.check_route().is_err() || !self.matches(&self.saved, self.change.old.as_ref()) {
             self.restore().context("Replacement installed, automatic recovery failed")?;
@@ -1283,12 +1384,13 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
     for target in &mut selected {
         target.path = home_path(&home, target.path.clone());
     }
-    let (imports, destinations) =
-        check_paths(&home, &root_dir, &selected, &discovery).context("Checking paths")?;
+    let mut policy = DocPolicy::default();
+    let (imports, destinations) = check_paths(&home, &root_dir, &selected, &discovery, &mut policy)
+        .context("Checking paths")?;
 
     for target in selected {
         let agent = target.agent;
-        if let Some(change) = plan(&home, &root_dir, target, &common)
+        if let Some(change) = plan(&home, &root_dir, target, &common, policy.limit.unwrap_or(32768))
             .with_context(|| format!("Cannot synchronize {agent}"))?
         {
             changes.push(change);
@@ -1322,7 +1424,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let home = dir.path().canonicalize()?;
         let target = Target { agent: "gemini", path: home.join("GEMINI.md"), common: true };
-        ensure!(plan(&home, &home, target, &["x".repeat(4_194_304)]).is_err());
+        ensure!(plan(&home, &home, target, &["x".repeat(4_194_304)], 32768).is_err());
         ensure!(!home.join("GEMINI.md").exists());
         Ok(())
     }
@@ -1360,6 +1462,29 @@ mod tests {
     }
 
     #[test]
+    fn publication_rejects_modified_staging_and_installation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let path = root.join("AGENTS.md");
+        fs::write(&path, "original")?;
+        if rustix::fs::flistxattr_query(fs::File::open(&path)?) == Err(rustix::io::Errno::NOTSUP) {
+            ensure!(snapshot(&path).is_err());
+            return Ok(());
+        }
+        let target = Target { path: path.clone(), agent: "codex", common: true };
+        let change =
+            plan(&root, &root, target, &["rule".to_owned()], 32768)?.context("Missing change")?;
+        let pending = Pending::stage(&change, false)?;
+        fs::write(pending.recovery(), "changed")?;
+        ensure!(pending.publish().is_err());
+        ensure!(fs::read(&path)? == b"original");
+        pending.rename(&pending.saved, pending.name)?;
+        ensure!(pending.verify_installed().is_err());
+        ensure!(fs::read(pending.recovery())? == b"original");
+        Ok(())
+    }
+
+    #[test]
     fn publication_pins_parent_and_retains_open_inode() -> Result<()> {
         use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir()?;
@@ -1373,7 +1498,8 @@ mod tests {
             return Ok(());
         }
         let target = Target { path: path.clone(), agent: "codex", common: true };
-        let change = plan(&root, &root, target, &["rule".to_owned()])?.context("Missing change")?;
+        let change =
+            plan(&root, &root, target, &["rule".to_owned()], 32768)?.context("Missing change")?;
         let pending = Pending::stage(&change, false)?;
         fs::rename(&parent, &moved)?;
         symlink(&root, &parent)?;
@@ -1406,7 +1532,8 @@ mod tests {
         for path in [first.clone(), root.join("new"), last.clone()] {
             let target = Target { path, agent: "codex", common: true };
             changes.push(
-                plan(&root, &root, target, &["# Rule".to_owned()])?.context("Expected a change")?,
+                plan(&root, &root, target, &["# Rule".to_owned()], 32768)?
+                    .context("Expected a change")?,
             );
         }
         fs::write(&last, "concurrent edit")?;

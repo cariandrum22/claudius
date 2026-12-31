@@ -269,6 +269,44 @@ mod tests {
     }
 
     #[test]
+    fn opencode_substitutions_and_reader_imports_are_checked() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        fs::write(home.join("extra.md"), "@~/.codex/AGENTS.md")?;
+        for json in [
+            r#"{"agent":{"example":{"system":"{file:~/.codex/AGENTS.md}"}}}"#,
+            r#"{"instructions":["~/extra.md"]}"#,
+        ] {
+            sync(home, "codex").env("OPENCODE_CONFIG_CONTENT", json).assert().code(2);
+            ensure!(!home.join(".codex").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn codex_budget_and_fallback_readers_are_enforced() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".codex"))?;
+        let config = home.join(".codex/config.toml");
+        fs::write(
+            &config,
+            "project_doc_fallback_filenames = ['TEAM.md']\nproject_doc_max_bytes = 32",
+        )?;
+        symlink(home.join(".gemini/config/AGENTS.md"), home.join("workspace/TEAM.md"))?;
+        sync(home, "antigravity").assert().code(2);
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(&config)?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "x".repeat(32768))?;
+        sync(home, "codex").assert().code(2);
+        fs::write(config, "project_doc_max_bytes = 65536")?;
+        sync(home, "codex").assert().success();
+        sync(home, "codex").arg("--check").assert().success();
+        Ok(())
+    }
+
+    #[test]
     fn opencode_accepts_empty_overrides_and_its_own_native_reader() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
