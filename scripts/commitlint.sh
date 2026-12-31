@@ -71,10 +71,11 @@ pre-push)
     fi
     if [[ -z $from || $from == "$zero" ]]; then
         [[ -n $remote ]] || fail 'missing remote for new ref'
-        history "$to" --not --remotes
+        # A fetch from a fork says nothing about the destination's history.
+        history "$to" --not --remotes="$remote"
     else
         from=$(resolve "$from")
-        history "$from..$to" --not --remotes
+        history "$from..$to"
     fi
     ;;
 *) fail "unknown mode: $mode" ;;

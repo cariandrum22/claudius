@@ -28,3 +28,31 @@ reject "$gate" message /dev/stdin <<<'not a conventional commit'
 reject "$gate" message /dev/stdin <<<'# comment only'
 reject "$gate" pr HEAD HEAD
 PRE_COMMIT_FROM_REF=HEAD PRE_COMMIT_TO_REF='' reject "$gate" pre-push
+
+# Model a fetched fork and a distinct destination without touching local refs
+# or creating commits. Exercise revision selection independently of the wording
+# of the fixture commit (which may predate these rules).
+(
+    gate="$PWD/$gate"
+    fixture=$(mktemp -d)
+    trap 'rm -rf -- "$fixture"' EXIT
+    git clone -q --bare --shared . "$fixture"
+    cd "$fixture"
+    tip=$(git rev-list --max-count=1 --no-merges HEAD)
+    base=$(git rev-parse "$tip^")
+    git update-ref refs/remotes/fork/topic "$tip"
+    git update-ref refs/remotes/destination/main "$base"
+    export PRE_COMMIT_REMOTE_NAME=destination PRE_COMMIT_TO_REF="$tip"
+
+    # shellcheck disable=SC2329 # The child Bash process invokes this function.
+    commitlint() { cat; }
+    export -f commitlint
+    expected=$(git log -1 --format=%B "$tip")
+    for from in "$base" 0000000000000000000000000000000000000000; do
+        actual=$(PRE_COMMIT_FROM_REF="$from" "$gate" pre-push)
+        if [[ $actual != "$expected" ]]; then
+            echo "Expected the commit from the fork to be checked" >&2
+            exit 1
+        fi
+    done
+)
