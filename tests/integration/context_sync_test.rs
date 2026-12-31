@@ -285,6 +285,46 @@ mod tests {
     }
 
     #[test]
+    fn shared_private_scope_and_unknown_directories_fail_closed() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "shared")?;
+        let dest = home.join("workspace/config");
+        sync(home, "opencode").env("OPENCODE_CONFIG_DIR", &dest).assert().code(2);
+        ensure!(!dest.exists());
+        let root = home.join(".config/claudius/rules.private");
+        fs::write(root.join("README.md"), "ignored")?;
+        sync(home, "codex").arg("--dry-run").assert().success();
+        fs::create_dir(root.join("claude"))?;
+        sync(home, "codex")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("claude-code"));
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_inputs_and_profile_only_limits_are_rejected() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let rule = home.join(".config/claudius/rules/first.md");
+        fs::create_dir(home.join(".codex"))?;
+        fs::write(
+            home.join(".codex/config.toml"),
+            "[profiles.large]\nproject_doc_max_bytes=65536",
+        )?;
+        fs::write(&rule, "x".repeat(40000))?;
+        sync(home, "codex").assert().code(2);
+        fs::write(&rule, "HEAD@{1} pkg@*")?;
+        sync(home, "codex").assert().success();
+        fs::File::create(home.join(".codex/AGENTS.md"))?.set_len(4_194_305)?;
+        sync(home, "codex").arg("--check").assert().code(2);
+        fs::File::create(rule)?.set_len(4_194_305)?;
+        sync(home, "gemini").arg("--dry-run").assert().code(2);
+        Ok(())
+    }
+
+    #[test]
     fn codex_budget_and_fallback_readers_are_enforced() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

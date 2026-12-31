@@ -584,7 +584,7 @@ The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
 Reconcile any active Codex `AGENTS.override.md` before syncing Codex.
 The generated Codex file, including handwritten content, must fit the
 configured `project_doc_max_bytes` budget (32 KiB by default). Sync checks
-the smallest explicit limit across the configuration layers and profiles it finds.
+the unprofiled limit and any stricter limits in the profiles it finds.
 Gemini keeps the default `GEMINI.md` in its discovery list even when a
 workspace changes the preferred filename. Sync uses that stable global file
 and checks filenames from system settings, user settings and the current
@@ -604,7 +604,7 @@ Put Markdown files in `shared/` only for instructions intended for every agent,
 or use `claude-code/`, `codex/`, `antigravity/` or `opencode/` for one target.
 Shared rules follow public rules, then agent rules, each group sorted by filename.
 Run sync from a workspace outside the destination directories and their
-ancestors. Sync refuses scoped private output below the working directory
+ancestors. Sync refuses shared and scoped private output below the working directory
 because descendant instruction files can refer to the same path.
 The same name restrictions apply. The CLI rejects `gemini/` private rules because
 the file is shared. Before adding Claude-only rules to the default Claude file,

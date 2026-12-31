@@ -39,12 +39,43 @@ fn open_regular(path: &Path) -> Result<fs::File> {
     Ok(directory)
 }
 
+const MAX_BYTES: usize = 4_194_304;
+
+fn bounded(file: fs::File) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(u64::try_from(MAX_BYTES)?.saturating_add(1)).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_BYTES, "Context input too large");
+    Ok(bytes)
+}
+
+fn join_rules(parts: &[String]) -> Result<String> {
+    let size = parts
+        .iter()
+        .fold(0usize, |sum, s| sum.saturating_add(s.len()))
+        .saturating_add(parts.len().saturating_sub(1).saturating_mul(2));
+    ensure!(size <= MAX_BYTES, "Combined context too large");
+    Ok(parts.join("\n\n"))
+}
+
+fn validate_scopes(private: &Path) -> Result<()> {
+    if let Some(meta) = metadata(private)? {
+        ensure!(meta.is_dir(), "Unsafe private root");
+        for entry in fs::read_dir(private)? {
+            let item = entry?;
+            let kind = item.file_type()?;
+            ensure!(!kind.is_symlink(), "Linked private scope");
+            ensure!(!kind.is_dir()||matches!(item.file_name().to_str(),Some("shared"|"claude-code"|"codex"|"gemini"|"antigravity"|"opencode")),
+              "Unknown private scope. Expected shared, claude-code, codex, gemini, antigravity or opencode");
+        }
+    }
+    Ok(())
+}
+
 fn read_rule(path: &Path) -> Result<String> {
-    let mut file = open_regular(path)?;
+    let file = open_regular(path)?;
     let meta = file.metadata()?;
     ensure!(meta.nlink() == 1 || path.starts_with("/nix/store"), "Unsafe rule link count");
-    let mut body = String::new();
-    file.read_to_string(&mut body)?;
+    let body = String::from_utf8(bounded(file)?)?;
     ensure!(
         !body.trim().is_empty() && !body.contains("claudius:managed:") && !body.contains(PRIVATE),
         "Empty rule or reserved marker"
@@ -53,21 +84,18 @@ fn read_rule(path: &Path) -> Result<String> {
 }
 
 fn public_rules(root: &Path) -> Result<String> {
-    let source = fs::read_to_string(root.join("global_context.toml"))
-        .context("Cannot read global_context.toml")?;
+    let source = String::from_utf8(bounded(open_regular(
+        &root.join("global_context.toml").canonicalize()?,
+    )?)?)?;
     let manifest: Manifest =
         toml::from_str(&source).map_err(|_| anyhow::anyhow!("Invalid global_context.toml"))?;
     ensure!(!manifest.rules.is_empty(), "Empty global rule list");
     let mut seen = BTreeSet::new();
     let mut rules = Vec::new();
+    let mut total = 0usize;
     let public = root.join("rules").canonicalize()?;
     let private = root.canonicalize()?.join("rules.private");
-    if let Some(meta) = metadata(&private)? {
-        ensure!(meta.is_dir(), "Unsafe private root");
-        for entry in fs::read_dir(&private)? {
-            ensure!(!entry?.file_type()?.is_symlink(), "Linked private scope");
-        }
-    }
+    validate_scopes(&private)?;
     ensure!(!overlaps(&public, &private), "Public directory resolves into private rules");
     for name in manifest.rules {
         ensure!(
@@ -87,9 +115,12 @@ fn public_rules(root: &Path) -> Result<String> {
                 && (path.starts_with("/nix/store") || path.starts_with(&public)),
             "Unsafe public rule path or hard link"
         );
-        rules.push(read_rule(&path).with_context(|| format!("Cannot load public rule {name}"))?);
+        let body = read_rule(&path).with_context(|| format!("Cannot load public rule {name}"))?;
+        total = total.saturating_add(body.len());
+        ensure!(total <= MAX_BYTES, "Public rules too large");
+        rules.push(body);
     }
-    Ok(rules.join("\n\n"))
+    join_rules(&rules)
 }
 
 fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
@@ -103,6 +134,7 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
 fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
     let dir = root.join("rules.private");
     let mut rules = Vec::new();
+    let mut total = 0usize;
     for path in [&dir, &dir.join(scope)] {
         let Some(meta) = metadata(path)? else { return Ok(rules) };
         ensure!(meta.is_dir(), "Unsafe private rule directory");
@@ -122,7 +154,10 @@ fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
             id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
             "Invalid private rule name"
         );
-        rules.push(format!("{PRIVATE}{scope}/{id} -->\n{}", read_rule(&path)?));
+        let body = format!("{PRIVATE}{scope}/{id} -->\n{}", read_rule(&path)?);
+        total = total.saturating_add(body.len());
+        ensure!(total <= MAX_BYTES, "Private rules too large");
+        rules.push(body);
     }
     Ok(rules)
 }
@@ -291,8 +326,7 @@ fn gemini_readers(
         if metadata(file)?.is_none() {
             continue;
         }
-        let mut json = String::new();
-        open_regular(&file.canonicalize()?)?.read_to_string(&mut json)?;
+        let mut json = String::from_utf8(bounded(open_regular(&file.canonicalize()?)?)?)?;
         json_strip_comments::strip_comments_in_place(&mut json)
             .context("Invalid Gemini settings")?;
         let value: serde_json::Value =
@@ -434,8 +468,7 @@ fn check_opencode(
         if metadata(file)?.is_none() {
             continue;
         }
-        let mut json = String::new();
-        open_regular(&file.canonicalize()?)?.read_to_string(&mut json)?;
+        let json = String::from_utf8(bounded(open_regular(&file.canonicalize()?)?)?)?;
         check_instructions(
             home,
             file.parent().context("Invalid config path")?,
@@ -491,15 +524,17 @@ fn default_opencode(home: &Path) -> PathBuf {
 #[derive(Default)]
 struct DocPolicy {
     limit: Option<usize>,
+    profile_limit: Option<usize>,
     fallback: BTreeSet<PathBuf>,
 }
 
 impl DocPolicy {
-    fn include(&mut self, table: &toml::Table) -> Result<()> {
+    fn include(&mut self, table: &toml::Table, profile: bool) -> Result<()> {
         if let Some(setting) = table.get("project_doc_max_bytes") {
             let size =
                 usize::try_from(setting.as_integer().context("Invalid Codex instruction budget")?)?;
-            self.limit = Some(self.limit.map_or(size, |v| v.min(size)));
+            let limit = if profile { &mut self.profile_limit } else { &mut self.limit };
+            *limit = Some(limit.map_or(size, |v| v.min(size)));
         }
         if let Some(setting) = table.get("project_doc_fallback_filenames") {
             for entry in setting.as_array().context("Invalid fallback names")? {
@@ -556,19 +591,21 @@ fn read_codex_layer(
     readers: &mut Vec<(&'static str, PathBuf)>,
     policy: &mut DocPolicy,
 ) -> Result<()> {
-    let mut contents = String::new();
-    open_regular(&file.canonicalize()?)?.read_to_string(&mut contents)?;
+    let contents = String::from_utf8(bounded(open_regular(&file.canonicalize()?)?)?)?;
     let value: toml::Table =
         toml::from_str(&contents).map_err(|_| anyhow::anyhow!("Invalid Codex configuration"))?;
     let base = file.parent().context("Missing Codex configuration directory")?;
-    for table in std::iter::once(&value).chain(
-        value
-            .get("profiles")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flat_map(|profiles| profiles.values().filter_map(toml::Value::as_table)),
-    ) {
-        policy.include(table)?;
+    for (idx, table) in std::iter::once(&value)
+        .chain(
+            value
+                .get("profiles")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flat_map(|profiles| profiles.values().filter_map(toml::Value::as_table)),
+        )
+        .enumerate()
+    {
+        policy.include(table, idx != 0)?;
         for key in ["model_instructions_file", "experimental_instructions_file"] {
             if let Some(setting) = table.get(key) {
                 let name = setting.as_str().context("Invalid Codex instruction filename")?;
@@ -726,15 +763,12 @@ fn check_imports(
         ensure!(visited.len() <= 512, "Too many context imports");
         let mut bodies = Vec::new();
         if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
-            let mut bytes = Vec::new();
             let file = open_regular(&resolved)?;
             ensure!(
                 file.metadata()?.nlink() == 1 || resolved.starts_with("/nix/store"),
                 "Unsafe import link count"
             );
-            file.take(4_194_305).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= 4_194_304, "Context import too large");
-            bodies.push(bytes);
+            bodies.push(bounded(file)?);
         }
         for change in changes.iter().filter(|c| c.target.path == resolved) {
             bodies.push(change.next.bytes.clone());
@@ -757,10 +791,11 @@ fn collect_imports(
     targets: &[PathBuf],
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    for raw in body
-        .split_whitespace()
-        .filter_map(|token| token.split_once('@').map(|(_, path)| path))
-    {
+    for raw in body.split_whitespace().filter_map(|token| {
+        token
+            .trim_start_matches(['"', '\'', '<', '(', '[', '\x60', '*'])
+            .strip_prefix('@')
+    }) {
         let trimmed = raw
             .trim_matches(['"', '\'', '<', '>', '(', ')', '[', ']', '\x60', ',', ';', ':'])
             .trim_end_matches('.');
@@ -906,15 +941,14 @@ fn snapshot(path: &Path) -> Result<Option<Snapshot>> {
     inspect(file, path).map(Some)
 }
 
-fn inspect(mut file: fs::File, path: &Path) -> Result<Snapshot> {
+fn inspect(file: fs::File, path: &Path) -> Result<Snapshot> {
     let opened = file.metadata()?;
     ensure!(
         opened.is_file() && opened.nlink() == 1 && opened.mode() & 0o7000 == 0,
         "Unsafe target file"
     );
     let label = check_access(&file, path)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let bytes = bounded(file)?;
     Ok(Snapshot {
         bytes,
         mode: opened.mode() & 0o777,
@@ -1111,7 +1145,7 @@ fn plan(
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
-    if !private.is_empty() {
+    if !private.is_empty() || (target.common && common.len() > 1) {
         ensure!(
             !overlaps(&std::env::current_dir()?, &target.path),
             "Cannot isolate scoped private rules below the current working directory"
@@ -1137,8 +1171,8 @@ fn plan(
     if pieces.is_empty() && bounds(bytes)?.is_none() {
         return Ok(None);
     }
-    let merged = merge(bytes, &pieces.join("\n\n"))?;
-    ensure!(merged.len() <= 4_194_304, "Context import too large");
+    let merged = merge(bytes, &join_rules(&pieces)?)?;
+    ensure!(merged.len() <= MAX_BYTES, "Context import too large");
     ensure!(
         target.agent != "codex" || merged.len() <= limit,
         "Codex instruction budget exceeded ({limit} bytes)"
@@ -1181,6 +1215,7 @@ fn copy_at(
     suffix: &str,
     content: &Snapshot,
     mode: u32,
+    retained: &mut Vec<PathBuf>,
 ) -> Result<(PathBuf, Snapshot)> {
     use rustix::fs::{openat, Mode, OFlags};
     let name = PathBuf::from(format!(".claudius-context-{:032x}.{suffix}", fastrand::u128(..)));
@@ -1192,6 +1227,7 @@ fn copy_at(
     )?
     .into();
     let local = path.with_file_name(&name);
+    retained.push(local.clone());
     let label = check_access(&file, &local)?;
     if let Some(owner) = content.owner {
         ensure!(label == content.label, "Cannot preserve SELinux label");
@@ -1238,15 +1274,16 @@ fn read_at(dir: &fs::File, path: &Path, name: &Path) -> Result<Option<Snapshot>>
 }
 
 impl<'a> Pending<'a> {
-    fn stage(change: &'a Change, backup: bool) -> Result<Self> {
+    fn stage(change: &'a Change, backup: bool, retained: &mut Vec<PathBuf>) -> Result<Self> {
         let path = &change.target.path;
         let dir = pin(path.parent().context("Missing parent")?, true)?;
         let name = Path::new(path.file_name().context("Missing filename")?);
-        let (saved, installed) = copy_at(&dir, path, "recovery", &change.next, change.next.mode)?;
+        let (saved, installed) =
+            copy_at(&dir, path, "recovery", &change.next, change.next.mode, retained)?;
         let pending = Self { change, dir, name, saved, installed };
         pending.check_route()?;
         if let Some(old) = change.old.as_ref().filter(|_| backup) {
-            copy_at(&pending.dir, path, "bak", old, 0o600)?;
+            copy_at(&pending.dir, path, "bak", old, 0o600, retained)?;
         }
         Ok(pending)
     }
@@ -1317,7 +1354,25 @@ impl<'a> Pending<'a> {
 }
 
 fn apply(changes: &[Change], backup: bool) -> Result<Vec<PathBuf>> {
-    let staged = changes.iter().map(|c| Pending::stage(c, backup)).collect::<Result<Vec<_>>>()?;
+    let mut retained = Vec::new();
+    let result = apply_inner(changes, backup, &mut retained);
+    result.with_context(|| {
+        format!(
+            "Inspect staging and backup paths: {}",
+            retained.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
+fn apply_inner(
+    changes: &[Change],
+    backup: bool,
+    retained: &mut Vec<PathBuf>,
+) -> Result<Vec<PathBuf>> {
+    let staged = changes
+        .iter()
+        .map(|c| Pending::stage(c, backup, retained))
+        .collect::<Result<Vec<_>>>()?;
     let mut written: Vec<&Pending<'_>> = Vec::new();
     for pending in &staged {
         if let Err(error) = pending.publish() {
@@ -1371,6 +1426,15 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
         std::env::var_os("GEMINI_CLI_HOME").is_none_or(|v| v.is_empty()),
         "Unsupported GEMINI_CLI_HOME override"
     );
+    ensure!(
+        args.global
+            && matches!(
+                args.agent.as_str(),
+                "all" | "claude" | "claude-code" | "codex" | "gemini" | "antigravity" | "opencode"
+            ),
+        "Expected a supported global context agent"
+    );
+    ensure!(!(args.check && (args.dry_run || args.backup)), "Conflicting context sync options");
     let base = directories::BaseDirs::new().context("Missing home directory")?;
     let home = base.home_dir().canonicalize()?;
     let root = Config::get_config_dir()?;
@@ -1379,7 +1443,7 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
     let mut common = vec![public_rules(&root_dir)?];
     common.extend(private_rules(&root_dir, "shared")?);
     let mut changes = Vec::new();
-    let discovery = common.join("\n\n");
+    let discovery = join_rules(&common)?;
     let mut selected = targets(&home, &args.agent, &discovery)?;
     for target in &mut selected {
         target.path = home_path(&home, target.path.clone());
@@ -1390,8 +1454,14 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
 
     for target in selected {
         let agent = target.agent;
-        if let Some(change) = plan(&home, &root_dir, target, &common, policy.limit.unwrap_or(32768))
-            .with_context(|| format!("Cannot synchronize {agent}"))?
+        if let Some(change) = plan(
+            &home,
+            &root_dir,
+            target,
+            &common,
+            policy.limit.unwrap_or(32768).min(policy.profile_limit.unwrap_or(usize::MAX)),
+        )
+        .with_context(|| format!("Cannot synchronize {agent}"))?
         {
             changes.push(change);
         }
@@ -1408,6 +1478,49 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_unknown_library_agent_and_cumulative_overflow() {
+        let args = SyncContextArgs {
+            global: true,
+            agent: "invalid".into(),
+            check: true,
+            dry_run: false,
+            backup: false,
+        };
+        assert!(sync(&args).is_err());
+        assert!(join_rules(&["a".repeat(MAX_BYTES / 2), "b".repeat(MAX_BYTES / 2)]).is_err());
+    }
+
+    #[test]
+    fn failure_reports_every_staged_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let path = root.join("first");
+        fs::write(&path, "unchanged")?;
+        if rustix::fs::flistxattr_query(fs::File::open(&path)?) == Err(rustix::io::Errno::NOTSUP) {
+            ensure!(snapshot(&path).is_err());
+            return Ok(());
+        }
+        let mut changes = Vec::new();
+        for name in ["first", "last"] {
+            let target = Target { agent: "codex", path: root.join(name), common: true };
+            changes.push(
+                plan(&root, &root, target, &["rule".to_owned()], 32768)?.context("Missing plan")?,
+            );
+        }
+        changes.last_mut().context("Missing plan")?.next.owner = Some((u32::MAX, u32::MAX));
+        let error = apply(&changes, true).expect_err("invalid owner");
+        let files = fs::read_dir(&root)?.collect::<std::io::Result<Vec<_>>>()?;
+        ensure!(files.len() == 4);
+        for entry in files {
+            if entry.path() != path {
+                ensure!(error.to_string().contains(&entry.path().display().to_string()));
+            }
+        }
+        ensure!(fs::read(path)? == b"unchanged");
+        Ok(())
+    }
 
     #[test]
     fn normalized_import_cycle_terminates() -> Result<()> {
@@ -1474,7 +1587,7 @@ mod tests {
         let target = Target { path: path.clone(), agent: "codex", common: true };
         let change =
             plan(&root, &root, target, &["rule".to_owned()], 32768)?.context("Missing change")?;
-        let pending = Pending::stage(&change, false)?;
+        let pending = Pending::stage(&change, false, &mut Vec::new())?;
         fs::write(pending.recovery(), "changed")?;
         ensure!(pending.publish().is_err());
         ensure!(fs::read(&path)? == b"original");
@@ -1500,7 +1613,7 @@ mod tests {
         let target = Target { path: path.clone(), agent: "codex", common: true };
         let change =
             plan(&root, &root, target, &["rule".to_owned()], 32768)?.context("Missing change")?;
-        let pending = Pending::stage(&change, false)?;
+        let pending = Pending::stage(&change, false, &mut Vec::new())?;
         fs::rename(&parent, &moved)?;
         symlink(&root, &parent)?;
         ensure!(pending.publish().is_err());
