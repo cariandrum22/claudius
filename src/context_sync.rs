@@ -308,12 +308,18 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     }
     // Existing ancestors can have different Unicode spellings even when
     // they designate the same directory and the final files do not exist.
+    let right_ancestors = b
+        .ancestors()
+        .filter_map(|right| {
+            let meta = fs::metadata(right).ok()?;
+            Some((right, meta.dev(), meta.ino()))
+        })
+        .collect::<Vec<_>>();
     for left in a.ancestors() {
         let Ok(lhs) = fs::metadata(left) else { continue };
-        for right in b.ancestors() {
-            let Ok(rhs) = fs::metadata(right) else { continue };
-            if lhs.dev() == rhs.dev()
-                && lhs.ino() == rhs.ino()
+        for &(right, device, inode) in &right_ancestors {
+            if lhs.dev() == device
+                && lhs.ino() == inode
                 && a.strip_prefix(left)
                     .ok()
                     .zip(b.strip_prefix(right).ok())
@@ -508,7 +514,9 @@ fn check_instructions(
             for target in targets {
                 ensure!(
                     !overlaps(&resolved, target) && !overlaps(&path, target),
-                    "OpenCode instructions overlap another agent"
+                    "OpenCode instructions overlap another agent ({} -> {})",
+                    path.display(),
+                    target.display()
                 );
             }
         }
@@ -586,7 +594,9 @@ fn discover_workspace(home: &Path, targets: &[Target]) -> Result<Workspace> {
                 ensure!(
                     !targets.iter().any(|t| overlaps(&resolved, &t.path))
                         && !metadata(&resolved)?.is_some_and(|meta| meta.is_dir()),
-                    "Cannot isolate linked workspace directory or target"
+                    "Cannot isolate linked workspace directory or target {} -> {}",
+                    path.display(),
+                    resolved.display()
                 );
             }
             scan.record_settings(&path)?;
@@ -871,6 +881,16 @@ fn distinct_targets(targets: &[Target]) -> Result<()> {
     Ok(())
 }
 
+fn check_extra_readers(targets: &[Target], extra: &BTreeSet<PathBuf>, common: &str) -> Result<()> {
+    if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
+        for file in extra {
+            ensure!(!has_block(file)?, "Reconcile additional Gemini context");
+            check_dedicated(file, common)?;
+        }
+    }
+    Ok(())
+}
+
 fn check_paths(
     home: &Path,
     root: &Path,
@@ -882,16 +902,12 @@ fn check_paths(
     let scan = discover_workspace(home, targets)?;
     let mut settings = scan.gemini.clone();
     let extra = gemini_readers(home, &settings).context("Inspecting Gemini settings")?;
-    if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
-        for file in &extra {
-            ensure!(!has_block(file)?, "Reconcile additional Gemini context");
-            check_dedicated(file, common)?;
-        }
-    }
+    check_extra_readers(targets, &extra, common)?;
     let codex = codex_paths(home, policy, &mut settings, &scan.codex)?;
     let workspace = workspace_files(policy, home, &scan, &extra, &mut settings)?;
     let mut imports = BTreeSet::new();
-    let mut protected = BTreeSet::from([root.join("rules.private")]);
+    let private = root.join("rules.private");
+    let mut protected = BTreeSet::from([private.clone()]);
     let mut foreign = protected.clone();
     for (reader, file) in global_readers(home)
         .into_iter()
@@ -903,8 +919,10 @@ fn check_paths(
     {
         let resolved = resolve_reader(&file, &mut 40)?;
         ensure!(
-            !overlaps(&resolved, &root.join("rules.private")),
-            "Reader overlaps private sources"
+            !overlaps(&resolved, &private),
+            "Reader overlaps private sources ({} -> {})",
+            file.display(),
+            private.display()
         );
         imports.insert(file.clone());
         if reader != "workspace" {
@@ -913,13 +931,13 @@ fn check_paths(
                 foreign.extend([file.clone(), resolved.clone()]);
             }
         }
-        for target in targets {
-            if reader != target.agent {
-                ensure!(
-                    !overlaps(&resolved, &target.path) && !overlaps(&file, &target.path),
-                    "Instruction path overlaps {reader}"
-                );
-            }
+        for target in targets.iter().filter(|t| reader != t.agent) {
+            ensure!(
+                !overlaps(&resolved, &target.path) && !overlaps(&file, &target.path),
+                "Instruction path overlaps {reader} ({} -> {})",
+                file.display(),
+                target.path.display()
+            );
         }
     }
     settings.insert(agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("AGENTS.md"));
@@ -1064,7 +1082,7 @@ fn check_sources(
         for target in targets {
             ensure!(
                 !overlaps(&resolved, &target.path) && !overlaps(&source, &target.path),
-                "Instruction path overlaps rule sources or configuration or workspace files"
+                "Instruction path overlaps rule sources or configuration or workspace files ({} -> {})", source.display(), target.path.display()
             );
         }
     }

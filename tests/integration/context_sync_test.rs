@@ -795,7 +795,10 @@ mod tests {
         sync(home, "codex").assert().code(2);
         fs::remove_file(&link)?;
         symlink(home, &link)?;
-        sync(home, "codex").assert().code(2);
+        sync(home, "codex")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(link.display().to_string()));
         fs::remove_file(link)?;
         sync(home, "codex").assert().success();
         Ok(())
@@ -1143,7 +1146,9 @@ mod tests {
             .env("OPENCODE_CONFIG_DIR", &second)
             .assert()
             .code(2)
-            .stderr(predicate::str::contains("overlaps codex"));
+            .stderr(predicate::str::contains("overlaps codex"))
+            .stderr(predicate::str::contains(first.display().to_string()))
+            .stderr(predicate::str::contains(second.display().to_string()));
         ensure!(!first.exists() && !second.exists());
         Ok(())
     }
