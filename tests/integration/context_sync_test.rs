@@ -138,9 +138,9 @@ mod tests {
             fs::write(private.join(scope).join("local.md"), format!("{scope} sample"))?;
         }
         sync(home, "all").assert().success();
-        let shared = fs::read_to_string(home.join(".gemini/AGENTS.md"))?;
+        let shared = fs::read_to_string(home.join(".gemini/GEMINI.md"))?;
         let scoped = fs::read_to_string(home.join(".gemini/config/AGENTS.md"))?;
-        ensure!(!home.join(".gemini/GEMINI.md").exists());
+        ensure!(!home.join(".gemini/AGENTS.md").exists());
         ensure!(shared.contains("shared sample") && !shared.contains("antigravity sample"));
         ensure!(
             scoped.contains("antigravity sample")
@@ -257,13 +257,13 @@ mod tests {
     }
 
     #[test]
-    fn effective_gemini_filename_uses_system_user_defaults_precedence() -> Result<()> {
+    fn gemini_global_file_is_discovered_across_workspace_overrides() -> Result<()> {
         let dir = setup()?;
         let home = dir.path();
         let agents = r#"{"context":{"fileName":"AGENTS.md"}}"#;
         let gemini = r#"{"context":{"fileName":["GEMINI.md"]}}"#;
         fs::create_dir(home.join(".gemini"))?;
-        let file = home.join(".gemini/AGENTS.md");
+        let file = home.join(".gemini/GEMINI.md");
         fs::write(home.join("defaults.json"), agents)?;
         sync(home, "gemini").assert().success();
         ensure!(file.is_file());
@@ -376,7 +376,7 @@ mod tests {
             fs::remove_file(path)?;
         }
         sync(home, "all").assert().success();
-        ensure!(gemini.join("AGENTS.md").is_file());
+        ensure!(gemini.join("GEMINI.md").is_file());
         Ok(())
     }
 
@@ -394,6 +394,54 @@ mod tests {
             "# First\n\n```sh\n# Example\n```",
         )?;
         sync(home, "codex").assert().success();
+        Ok(())
+    }
+    #[test]
+    fn linked_private_scope_is_rejected_for_every_agent() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let root = home.join(".config/claudius");
+        let scope = root.join("rules.private/codex");
+        fs::create_dir(root.join("rules.private"))?;
+        fs::rename(root.join("rules"), home.join("external"))?;
+        symlink(home.join("external"), &scope)?;
+        symlink(scope, root.join("rules"))?;
+        sync(home, "gemini").assert().code(2);
+        ensure!(!home.join(".gemini").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn allow_linked_home_but_reject_case_aliases() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let alias = home.join("alias");
+        symlink(home, &alias)?;
+        sync(&alias, "all").assert().success();
+        sync(home, "antigravity")
+            .env("OPENCODE_CONFIG_DIR", home.join(".GEMINI/config"))
+            .assert()
+            .code(2);
+        fs::remove_file(home.join(".config/opencode/AGENTS.md"))?;
+        overlay(home, "claude-code")?;
+        sync(home, "claude")
+            .env("CLAUDE_CONFIG_DIR", home.join(".CLAUDE"))
+            .assert()
+            .code(2);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuse_to_drop_extended_attributes() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        fs::create_dir(home.join(".codex"))?;
+        let path = home.join(".codex/AGENTS.md");
+        fs::write(&path, "original")?;
+        rustix::fs::setxattr(&path, "user.test", b"value", rustix::fs::XattrFlags::empty())?;
+        sync(home, "codex").assert().code(2);
+        ensure!(fs::read_to_string(path)? == "original");
         Ok(())
     }
 }

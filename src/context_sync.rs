@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     fs,
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
@@ -21,9 +21,31 @@ struct Manifest {
     rules: Vec<String>,
 }
 
+// Walk the canonical directory with no-follow opens, including the final
+// component. Validation and reads must use the same open file.
+fn open_regular(path: &Path) -> Result<fs::File> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let mut directory = fs::File::open("/")?;
+    ensure!(path.is_absolute(), "Expected an absolute file path");
+    let mut components = path.components().skip(1).peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else { bail!("Unexpected path traversal") };
+        let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        if components.peek().is_some() {
+            flags |= OFlags::DIRECTORY;
+        }
+        directory = openat(&directory, name, flags, Mode::empty())?.into();
+    }
+    ensure!(directory.metadata()?.is_file(), "Expected a regular file");
+    Ok(directory)
+}
+
 fn read_rule(path: &Path) -> Result<String> {
-    ensure!(fs::metadata(path)?.is_file(), "Expected a regular rule file");
-    let body = fs::read_to_string(path)?;
+    let mut file = open_regular(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.nlink() == 1 || path.starts_with("/nix/store"), "Unsafe rule link count");
+    let mut body = String::new();
+    file.read_to_string(&mut body)?;
     ensure!(
         !body.trim().is_empty() && !body.contains("claudius:managed:") && !body.contains(PRIVATE),
         "Empty rule or reserved marker"
@@ -41,7 +63,13 @@ fn public_rules(root: &Path) -> Result<String> {
     let mut rules = Vec::new();
     let public = root.join("rules").canonicalize()?;
     let private = root.canonicalize()?.join("rules.private");
-    ensure!(!public.starts_with(&private), "Public directory resolves into private rules");
+    if let Some(meta) = metadata(&private)? {
+        ensure!(meta.is_dir(), "Unsafe private root");
+        for entry in fs::read_dir(&private)? {
+            ensure!(!entry?.file_type()?.is_symlink(), "Linked private scope");
+        }
+    }
+    ensure!(!overlaps(&public, &private), "Public directory resolves into private rules");
     for name in manifest.rules {
         ensure!(
             !name.is_empty()
@@ -56,9 +84,8 @@ fn public_rules(root: &Path) -> Result<String> {
             .canonicalize()
             .with_context(|| format!("Cannot resolve public rule {name}"))?;
         ensure!(
-            !path.starts_with(&private)
-                && (path.starts_with("/nix/store")
-                    || (path.starts_with(&public) && fs::metadata(&path)?.nlink() == 1)),
+            !overlaps(&path, &private)
+                && (path.starts_with("/nix/store") || path.starts_with(&public)),
             "Unsafe public rule path or hard link"
         );
         rules.push(read_rule(&path).with_context(|| format!("Cannot load public rule {name}"))?);
@@ -101,37 +128,6 @@ fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
     Ok(rules)
 }
 
-fn gemini_file(home: &Path) -> Result<PathBuf> {
-    let dir = home.join(".gemini");
-    for settings in [
-        agent_paths::gemini_cli_system_settings_path(),
-        dir.join("settings.json"),
-        agent_paths::gemini_cli_system_defaults_path(),
-    ] {
-        if !settings.try_exists()? {
-            continue;
-        }
-        let mut json = fs::read_to_string(settings)?;
-        json_strip_comments::strip_comments_in_place(&mut json)
-            .context("Invalid Gemini settings")?;
-        let value: serde_json::Value =
-            serde_json::from_str(&json).context("Invalid Gemini settings")?;
-        let Some(setting) = value.pointer("/context/fileName") else { continue };
-        let name = match setting {
-            serde_json::Value::Array(names) if names.len() == 1 => {
-                names.first().and_then(serde_json::Value::as_str)
-            },
-            single => single.as_str(),
-        };
-        return match name {
-            Some("AGENTS.md") => Ok(dir.join("AGENTS.md")),
-            Some("GEMINI.md") => Ok(dir.join("GEMINI.md")),
-            _ => bail!("Expected a single supported Gemini context filename"),
-        };
-    }
-    Ok(dir.join("GEMINI.md"))
-}
-
 struct Target {
     agent: &'static str,
     path: PathBuf,
@@ -152,12 +148,13 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
         result.push(Target { agent: "codex", path: codex, common: true });
     }
     if wants("gemini") || wants("antigravity") {
-        let path = gemini_file(home)?;
-        let other = path.with_file_name(if path.ends_with("AGENTS.md") {
-            "GEMINI.md"
-        } else {
-            "AGENTS.md"
-        });
+        // Gemini retains GEMINI.md even when workspace settings change the
+        // preferred filename. Only this shared default is stable across projects.
+        let path = home.join(".gemini/GEMINI.md");
+        let other = home.join(".gemini/AGENTS.md");
+        let alternate = home.join(".gemini/config/GEMINI.md");
+        ensure!(!has_block(&alternate)?, "Reconcile alternate Antigravity instructions");
+        check_dedicated(&alternate, common)?;
         ensure!(!has_block(&other)?, "Resolve previous Gemini managed file before switching names");
         check_dedicated(&other, common)?;
         let shared = wants("gemini") || has_block(&path)?;
@@ -210,10 +207,32 @@ fn resolve_reader(path: &Path, budget: &mut usize) -> Result<PathBuf> {
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
+    // Fail closed on case aliases even for missing paths. Existing aliases
+    // can also have distinct spellings on a normalizing filesystem.
+    let prefix = a
+        .components()
+        .zip(b.components())
+        .all(|(x, y)| x.as_os_str().eq_ignore_ascii_case(y.as_os_str()));
+    if prefix {
+        return true;
+    }
+    let same = |left: &Path, right: &Path| {
+        if let (Ok(x), Ok(y)) = (fs::metadata(left), fs::metadata(right)) {
+            x.dev() == y.dev() && x.ino() == y.ino()
+        } else {
+            false
+        }
+    };
+    a.ancestors().any(|p| same(p, b)) || b.ancestors().any(|p| same(p, a))
 }
 
 fn check_paths(home: &Path, root: &Path, targets: &[Target]) -> Result<()> {
+    for (index, target) in targets.iter().enumerate() {
+        ensure!(
+            !targets.iter().take(index).any(|prev| overlaps(&prev.path, &target.path)),
+            "Overlapping instruction targets"
+        );
+    }
     let readers = [
         ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
         ("opencode", agent_paths::opencode_config_dir(home).join("AGENTS.md")),
@@ -250,6 +269,27 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target]) -> Result<()> {
 struct Snapshot {
     bytes: Vec<u8>,
     mode: u32,
+    owner: Option<(u32, u32)>,
+}
+
+fn check_access(file: &fs::File, path: &Path) -> Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+    ensure!(
+        rustix::fs::flistxattr_query(file)? == 0,
+        "Cannot preserve extended attributes or ACLs"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        let result = std::process::Command::new("/bin/ls").args(["-lde"]).arg(path).output()?;
+        ensure!(
+            result.status.success()
+                && result.stdout.get(10) != Some(&b'+')
+                && result.stdout.split_inclusive(|b| *b == b'\n').count() == 1,
+            "Cannot preserve macOS ACL"
+        );
+    }
+    Ok(())
 }
 
 fn snapshot(path: &Path) -> Result<Option<Snapshot>> {
@@ -264,7 +304,20 @@ fn snapshot(path: &Path) -> Result<Option<Snapshot>> {
     }
     let Some(meta) = metadata(path)? else { return Ok(None) };
     ensure!(meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o7000 == 0, "Unsafe target file");
-    Ok(Some(Snapshot { bytes: fs::read(path)?, mode: meta.mode() & 0o777 }))
+    let mut file = open_regular(path)?;
+    let opened = file.metadata()?;
+    ensure!(
+        (meta.dev(), meta.ino()) == (opened.dev(), opened.ino()),
+        "Target changed during inspection"
+    );
+    check_access(&file, path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(Snapshot {
+        bytes,
+        mode: opened.mode() & 0o777,
+        owner: Some((opened.uid(), opened.gid())),
+    }))
 }
 
 fn has_block(path: &Path) -> Result<bool> {
@@ -388,7 +441,10 @@ fn plan(home: &Path, root: &Path, target: Target, common: &str) -> Result<Option
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
-    if target.path == home.join(".claude/CLAUDE.md") && !private.is_empty() {
+    if target.agent == "claude-code"
+        && overlaps(&target.path, &home.join(".claude/CLAUDE.md"))
+        && !private.is_empty()
+    {
         let native = agent_paths::opencode_config_dir(home).join("AGENTS.md");
         ensure!(
             snapshot(&native)?.is_some(),
@@ -413,7 +469,11 @@ fn plan(home: &Path, root: &Path, target: Target, common: &str) -> Result<Option
     if pieces.is_empty() && bounds(bytes)?.is_none() {
         return Ok(None);
     }
-    let next = Snapshot { bytes: merge(bytes, &pieces.join("\n\n"))?, mode };
+    let next = Snapshot {
+        bytes: merge(bytes, &pieces.join("\n\n"))?,
+        mode,
+        owner: old.as_ref().and_then(|s| s.owner),
+    };
     Ok((old.as_ref() != Some(&next)).then_some(Change { target, old, next }))
 }
 
@@ -421,6 +481,11 @@ fn stage(path: &Path, content: &Snapshot) -> Result<NamedTempFile> {
     let parent = path.parent().context("Missing target directory")?;
     fs::create_dir_all(parent)?;
     let mut file = NamedTempFile::new_in(parent)?;
+    check_access(file.as_file(), file.path())?;
+    if let Some(owner) = content.owner {
+        let meta = file.as_file().metadata()?;
+        ensure!(owner == (meta.uid(), meta.gid()), "Cannot preserve target ownership");
+    }
     file.write_all(&content.bytes)?;
     file.as_file().set_permissions(fs::Permissions::from_mode(content.mode))?;
     file.as_file().sync_all()?;
@@ -442,7 +507,9 @@ impl Change {
     fn rollback(&self) -> Result<()> {
         let path = &self.target.path;
         ensure!(
-            snapshot(path)?.as_ref() == Some(&self.next),
+            snapshot(path)?.is_some_and(|current| current.mode == self.next.mode
+                && current.bytes == self.next.bytes
+                && (self.next.owner.is_none() || self.next.owner == current.owner)),
             "Concurrent modification during rollback"
         );
         if let Some(old) = &self.old {
@@ -464,6 +531,7 @@ fn apply(changes: &[Change], backup: bool) -> Result<()> {
                 .prefix(".claudius-context-")
                 .suffix(".bak")
                 .tempfile_in(path.parent().context("Missing parent")?)?;
+            check_access(file.as_file(), file.path())?;
             file.write_all(&old.bytes)?;
             file.as_file().sync_all()?;
             file.keep()?;
@@ -472,12 +540,20 @@ fn apply(changes: &[Change], backup: bool) -> Result<()> {
     let mut written: Vec<&Change> = Vec::new();
     for (change, staged_file) in changes.iter().zip(staged) {
         if let Err(error) = change.apply(staged_file) {
-            let mut failed = false;
+            let mut failures = Vec::new();
             for prev in written.iter().rev() {
-                failed |= prev.rollback().is_err();
+                if let Err(reason) = prev.rollback() {
+                    failures.push(format!("{}: {reason:#}", prev.target.path.display()));
+                }
             }
-            ensure!(!failed, "Context update failed and rollback was incomplete; inspect targets");
-            return Err(error).context("Context update failed; prior writes rolled back");
+            let detail = if failures.is_empty() {
+                "prior writes rolled back".to_owned()
+            } else {
+                format!("rollback failed for {}", failures.join(", "))
+            };
+            return Err(error).with_context(|| {
+                format!("Context update failed for {}: {detail}", change.target.agent)
+            });
         }
         written.push(change);
     }
@@ -489,24 +565,23 @@ fn apply(changes: &[Change], backup: bool) -> Result<()> {
 /// # Errors
 /// Returns an error on unsafe input, malformed markers or a failed write.
 pub fn sync(args: &SyncContextArgs) -> Result<Vec<&'static str>> {
-    let home = directories::BaseDirs::new().context("Missing home directory")?;
+    let base = directories::BaseDirs::new().context("Missing home directory")?;
+    let home = base.home_dir().canonicalize()?;
     let root = Config::get_config_dir()?;
     ensure!(root.is_absolute(), "Expected absolute configuration directory");
-    let common = public_rules(&root)?;
-    let mut paths: Vec<PathBuf> = Vec::new();
+    let root_dir = root.canonicalize()?;
+    let common = public_rules(&root_dir)?;
     let mut changes = Vec::new();
-    let selected = targets(home.home_dir(), &args.agent, &common)?;
-    check_paths(home.home_dir(), &root, &selected)?;
+    let mut selected = targets(&home, &args.agent, &common)?;
+    for target in &mut selected {
+        if let Ok(relative) = target.path.strip_prefix(base.home_dir()) {
+            target.path = home.join(relative);
+        }
+    }
+    check_paths(&home, &root_dir, &selected)?;
     for target in selected {
-        ensure!(
-            !paths
-                .iter()
-                .any(|path| target.path.starts_with(path) || path.starts_with(&target.path)),
-            "Overlapping instruction targets"
-        );
-        paths.push(target.path.clone());
         let agent = target.agent;
-        if let Some(change) = plan(home.home_dir(), &root, target, &common)
+        if let Some(change) = plan(&home, &root_dir, target, &common)
             .with_context(|| format!("Cannot synchronize {agent}"))?
         {
             changes.push(change);

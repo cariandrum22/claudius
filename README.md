@@ -576,14 +576,16 @@ apply reports `changed=0` and preserves timestamps.
 | --- | --- |
 | `claude-code` (alias `claude`) | `~/.claude/CLAUDE.md` |
 | `codex` | `~/.codex/AGENTS.md` |
-| `gemini` | `~/.gemini/GEMINI.md` or `~/.gemini/AGENTS.md` |
+| `gemini` | `~/.gemini/GEMINI.md` |
 | `antigravity` | `~/.gemini/config/AGENTS.md` for standalone or dedicated rules |
 | `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
 
 The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
-Gemini selects the first configured filename from system overrides, user
-settings and system defaults, in that order. Use one supported name via `context.fileName`
-(a string or single-element array). Antigravity also reads the Gemini file.
+Gemini keeps the default `GEMINI.md` in its discovery list even when a
+workspace changes the preferred filename. Sync uses that stable global file
+and checks the other discovered files for duplicate headings. Reconcile any
+old managed block in `~/.gemini/AGENTS.md` before switching. Antigravity also
+reads the Gemini file.
 With `all`, common rules go there once. An Antigravity sync reuses that file
 if already managed. Reconcile an existing standalone block before switching
 to shared discovery.
@@ -607,7 +609,10 @@ replace only the block between the standalone lines
 `<!-- claudius:managed:start -->` and `<!-- claudius:managed:end -->`.
 Everything outside remains byte-for-byte intact. Malformed markers, linked
 targets and conflicting paths stop the operation. New files use mode 0600.
-Existing Unix permission bits are preserved.
+Existing Unix permission bits are preserved. Sync refuses replacements that
+would change ownership or drop extended attributes or access control lists.
+Keep private directories free of symlinks. Discovery checks also reject
+ambiguous paths that differ only in ASCII letter case.
 
 Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
 changed existing file. Sync prepares all replacements first, then renames
