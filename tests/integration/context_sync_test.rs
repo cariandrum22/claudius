@@ -353,6 +353,29 @@ mod tests {
     }
 
     #[test]
+    fn application_config_alias_without_xdg_is_protected() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let target = home.join(".codex/AGENTS.md");
+        fs::create_dir(home.join(".codex"))?;
+        fs::write(&target, "# application settings")?;
+        let config = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/claudius")
+        } else {
+            home.join(".config/claudius")
+        };
+        fs::create_dir_all(&config)?;
+        symlink(&target, config.join("config.toml"))?;
+        sync(home, "codex")
+            .env_remove("XDG_CONFIG_HOME")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("overlaps rule sources or configuration"));
+        ensure!(fs::read_to_string(target)? == "# application settings");
+        Ok(())
+    }
+
+    #[test]
     fn protect_linked_configuration_and_fallback() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

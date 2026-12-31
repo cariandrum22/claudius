@@ -352,7 +352,7 @@ fn check_sources(
         root.join("rules"),
         root.join("rules.private"),
         root.join("global_context.toml"),
-        root.join("config.toml"),
+        crate::app_config::AppConfig::config_path()?,
         agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"),
         agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
         agent_paths::opencode_config_dir(home).join("opencode.json"),
