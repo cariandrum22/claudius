@@ -52,6 +52,12 @@ mod tests {
             .env("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", home.join("defaults.json"))
             .env_remove("CODEX_HOME")
             .env_remove("OPENCODE_CONFIG_DIR")
+            .env_remove("OPENCODE_CONFIG")
+            .env_remove("OPENCODE_CONFIG_CONTENT")
+            .env_remove("GEMINI_CLI_HOME")
+            .env_remove("CLAUDIUS_CLAUDE_CODE_MANAGED_DIR")
+            .env_remove("CLAUDIUS_CODEX_REQUIREMENTS_PATH")
+            .env_remove("CLAUDIUS_CODEX_MANAGED_CONFIG_PATH")
             .env_remove("CLAUDE_CONFIG_DIR")
             .args(["context", "sync", "--global", "--agent", agent]);
         cmd
@@ -390,6 +396,39 @@ mod tests {
     }
 
     #[test]
+    fn native_imports_check_existing_and_rendered_instructions() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".claude"))?;
+        overlay(home, "codex")?;
+        fs::write(home.join(".claude/CLAUDE.md"), "@./more.md")?;
+        fs::write(home.join(".claude/more.md"), "@../.codex/AGENTS.md")?;
+        sync(home, "codex").assert().code(2);
+        ensure!(!home.join(".codex").exists());
+        fs::write(home.join(".claude/more.md"), "ordinary text")?;
+        overlay(home, "antigravity")?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "@./config/AGENTS.md")?;
+        sync(home, "all").assert().code(2);
+        ensure!(!home.join(".gemini").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_dynamic_gemini_discovery() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        sync(home, "codex").env("GEMINI_CLI_HOME", home.join("job")).assert().code(2);
+        fs::create_dir(home.join(".gemini"))?;
+        fs::write(
+            home.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"$CONTEXT_FILE"}}"#,
+        )?;
+        sync(home, "all").env("CONTEXT_FILE", "config/AGENTS.md").assert().code(2);
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
     fn native_config_links_are_protected() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
@@ -401,6 +440,7 @@ mod tests {
             ".gemini/config/mcp_config.json",
             ".gemini/antigravity-cli/settings.json",
             ".claude.json",
+            ".config/claudius/mcpServers.json",
         ] {
             let path = home.join(file);
             symlink(&target, &path)?;

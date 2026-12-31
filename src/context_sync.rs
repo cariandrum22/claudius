@@ -288,6 +288,7 @@ fn gemini_readers(home: &Path, settings: &BTreeSet<PathBuf>) -> Result<BTreeSet<
                 let name = entry.as_str().context("Invalid Gemini context filename")?;
                 ensure!(
                     !name.is_empty()
+                        && !name.contains('$')
                         && Path::new(name).components().all(|c| matches!(c, Component::Normal(_))),
                     "Unsafe Gemini context filename"
                 );
@@ -419,7 +420,12 @@ fn workspace_files(home: &Path, extra: &BTreeSet<PathBuf>) -> Result<BTreeSet<Pa
     Ok(paths)
 }
 
-fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Result<()> {
+fn check_paths(
+    home: &Path,
+    root: &Path,
+    targets: &[Target],
+    common: &str,
+) -> Result<BTreeSet<PathBuf>> {
     for (index, target) in targets.iter().enumerate() {
         ensure!(
             !targets.iter().take(index).any(|prev| overlaps(&prev.path, &target.path)),
@@ -434,7 +440,9 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
             check_dedicated(file, common)?;
         }
     }
-    settings.extend(workspace_files(home, &extra)?);
+    let mut imports = workspace_files(home, &extra)?;
+    settings.extend(imports.iter().cloned());
+    imports.retain(|p| p.extension().is_none_or(|e| e != "json" && e != "toml"));
     let readers = [
         ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.override.md")),
         ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
@@ -449,6 +457,9 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
     for (reader, file) in readers.into_iter().chain(extra.into_iter().map(|path| ("gemini", path)))
     {
         let resolved = resolve_reader(&file, &mut 40)?;
+        if matches!(reader, "claude-code" | "gemini" | "antigravity") {
+            imports.insert(file.clone());
+        }
         for target in targets {
             if reader != target.agent {
                 ensure!(
@@ -460,7 +471,85 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
     }
     let files = opencode_settings(home)?;
     check_opencode(home, targets, &files)?;
-    check_sources(home, root, targets, settings.into_iter().chain(files).collect())
+    check_sources(home, root, targets, settings.into_iter().chain(files).collect())?;
+    Ok(imports)
+}
+
+// Follow both existing files and pending replacements, including indirect
+// references. Check each edge before deduplication, even for missing files.
+fn check_imports(
+    home: &Path,
+    mut pending: BTreeSet<PathBuf>,
+    targets: &[PathBuf],
+    changes: &[Change],
+) -> Result<()> {
+    let mut visited = BTreeSet::new();
+    while let Some(path) = pending.pop_first() {
+        if !visited.insert(path.clone()) {
+            continue;
+        }
+        ensure!(visited.len() <= 512, "Too many context imports");
+        let resolved = resolve_reader(&path, &mut 40)?;
+        let mut bodies = Vec::new();
+        if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
+            let mut bytes = Vec::new();
+            open_regular(&resolved)?.take(4_194_305).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= 4_194_304, "Context import too large");
+            bodies.push(bytes);
+        }
+        for change in changes.iter().filter(|c| c.target.path == resolved) {
+            bodies.push(change.next.bytes.clone());
+        }
+        for bytes in bodies {
+            let body = String::from_utf8_lossy(&bytes);
+            for origin in [&path, &resolved] {
+                let base = origin.parent().context("Invalid import origin")?;
+                collect_imports(&body, base, home, targets, &mut pending)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_imports(
+    body: &str,
+    base: &Path,
+    home: &Path,
+    targets: &[PathBuf],
+    pending: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    for token in body.split('@').skip(1) {
+        let raw = token.split_whitespace().next().unwrap_or_default();
+        if raw.is_empty() || !token.starts_with(raw) {
+            continue;
+        }
+        let name = raw
+            .trim_matches(['"', '\'', '<', '>', '(', ')', '[', ']', '\x60', ',', ';', ':'])
+            .trim_end_matches('.');
+        if name.is_empty() {
+            continue;
+        }
+        ensure!(
+            !name.contains(['*', '?', '{', '$', '\\']),
+            "Dynamic context import cannot be isolated"
+        );
+        let file = name.strip_prefix("~/").map_or_else(|| base.join(name), |rest| home.join(rest));
+        let resolved = resolve_reader(&file, &mut 40)?;
+        for target in targets {
+            ensure!(
+                !overlaps(&resolved, target) && !overlaps(&file, target),
+                "Context import overlaps a sync target"
+            );
+        }
+        if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
+            ensure!(
+                resolved.starts_with(home) || resolved.starts_with(base),
+                "External context import cannot be verified"
+            );
+            pending.insert(file);
+        }
+    }
+    Ok(())
 }
 
 fn check_sources(
@@ -469,7 +558,24 @@ fn check_sources(
     targets: &[Target],
     settings: BTreeSet<PathBuf>,
 ) -> Result<()> {
+    let desktop = directories::BaseDirs::new()
+        .context("Missing config directory")?
+        .config_dir()
+        .join("Claude/claude_desktop_config.json");
+    let mut inputs = settings;
+    for entry in fs::read_dir(root)? {
+        let file = entry?.path();
+        if file
+            .extension()
+            .is_some_and(|ext| ext == "json" || ext == "toml" || ext == "jsonc")
+        {
+            inputs.insert(file);
+        }
+    }
     for source in [
+        desktop,
+        home.join(".codex/config.toml"),
+        home.join(".gemini/antigravity/mcp_config.json"),
         root.join("rules"),
         root.join("rules.private"),
         root.join("global_context.toml"),
@@ -489,7 +595,7 @@ fn check_sources(
         agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
     ]
     .into_iter()
-    .chain(settings)
+    .chain(inputs)
     {
         let resolved = resolve_reader(&source, &mut 40)?;
         for target in targets {
@@ -602,17 +708,31 @@ fn bounds(bytes: &[u8]) -> Result<Option<(usize, usize)>> {
         // A literal example in a code block is user content. Both markers
         // must parse as independent HTML comments in the original document.
         let markdown = String::from_utf8_lossy(bytes);
-        let mut comments = pulldown_cmark::Parser::new(&markdown).filter_map(|event| match event {
-            pulldown_cmark::Event::Html(text) if matches!(text.trim(), START | END) => Some(text),
-            _ => None,
-        });
         ensure!(
-            comments.next().is_some_and(|s| s.trim() == START)
-                && comments.next().is_some_and(|s| s.trim() == END),
+            standalone_markers(&markdown),
             "Context markers must be standalone Markdown comments"
         );
     }
     Ok(start.zip(end))
+}
+
+fn standalone_markers(markdown: &str) -> bool {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut block = String::new();
+    let mut markers = Vec::new();
+    for event in Parser::new(markdown) {
+        match event {
+            Event::Start(Tag::HtmlBlock) => block.clear(),
+            Event::Html(text) => block.push_str(&text),
+            Event::End(TagEnd::HtmlBlock) => match block.trim() {
+                START => markers.push(START),
+                END => markers.push(END),
+                _ => {},
+            },
+            _ => {},
+        }
+    }
+    markers == [START, END]
 }
 
 fn headings(markdown: &str) -> BTreeSet<String> {
@@ -952,6 +1072,10 @@ pub struct SyncReport {
 /// # Errors
 /// Returns an error on unsafe input, malformed markers or a failed write.
 pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
+    ensure!(
+        std::env::var_os("GEMINI_CLI_HOME").is_none_or(|v| v.is_empty()),
+        "Unsupported GEMINI_CLI_HOME override"
+    );
     let base = directories::BaseDirs::new().context("Missing home directory")?;
     let home = base.home_dir().canonicalize()?;
     let root = Config::get_config_dir()?;
@@ -965,7 +1089,8 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
     for target in &mut selected {
         target.path = home_path(&home, target.path.clone());
     }
-    check_paths(&home, &root_dir, &selected, &discovery).context("Checking paths")?;
+    let imports = check_paths(&home, &root_dir, &selected, &discovery).context("Checking paths")?;
+    let destinations = selected.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
     for target in selected {
         let agent = target.agent;
         if let Some(change) = plan(&home, &root_dir, target, &common)
@@ -974,6 +1099,7 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
             changes.push(change);
         }
     }
+    check_imports(&home, imports, &destinations, &changes)?;
     let recovery = if args.check || args.dry_run {
         Vec::new()
     } else {
@@ -1003,6 +1129,7 @@ mod tests {
             format!("prose {START}\n{END}"),
             format!("~~~md\n{START}\nexample\n{END}\n~~~"),
             "```open".to_owned(),
+            format!("<script type=\"text/plain\">\n{START}\nexample\n{END}\n</script>"),
             END.to_owned(),
         ] {
             assert!(merge(input.as_bytes(), "replacement").is_err());

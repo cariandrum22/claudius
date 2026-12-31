@@ -587,7 +587,8 @@ workspace changes the preferred filename. Sync uses that stable global file
 and checks filenames from system settings, user settings and the current
 workspace hierarchy for collisions and duplicate headings. Run the check
 from each workspace that has its own settings. Other workspaces and future
-overrides are outside this check. Reconcile any
+overrides are outside this check. Sync rejects a nonempty `GEMINI_CLI_HOME`
+and environment expressions in Gemini context filenames. Reconcile any
 old managed block in `~/.gemini/AGENTS.md` before switching. Antigravity also
 reads the Gemini file.
 With `all`, common rules go there once. An Antigravity sync reuses that file
@@ -619,7 +620,11 @@ Existing Unix permission bits are preserved. Sync refuses replacements that
 would change ownership or drop extended attributes or access control lists.
 On SELinux systems the staged file must have the same label as the original.
 Keep private directories free of symlinks. Discovery checks also reject
-ambiguous paths that differ only in ASCII letter case.
+ambiguous paths that differ only in ASCII letter case. Sync checks local
+`@` imports in existing and proposed instructions recursively. It treats
+possible references conservatively, including examples in Markdown. Dynamic
+references, imports of sync targets and unverifiable external imports stop
+sync. The traversal is limited to 512 files and 4 MiB per existing file.
 
 Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
 changed existing file. Sync prepares all replacements first, then renames
