@@ -351,7 +351,7 @@ mod tests {
         .expect("sync should succeed");
 
         assert_eq!(report.synced_files, vec!["a.txt".to_string()]);
-        assert!(report.pruned_files.is_empty());
+        assert_eq!(report.pruned_files, Vec::<String>::new());
         assert!(target_dir.join("a.txt").exists());
         assert!(target_dir.join(MANIFEST_FILE_NAME).exists());
     }

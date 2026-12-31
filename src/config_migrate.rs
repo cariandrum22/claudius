@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(value.get("cleanupPeriodDays"), Some(&json!(30)));
         assert!(value.get("$schema").is_some());
         assert_eq!(changes.len(), 2);
-        assert!(notes.is_empty());
+        assert_eq!(notes, Vec::<String>::new());
     }
 
     #[test]
@@ -490,7 +490,7 @@ mod tests {
         let (migrated, changes, notes) = migrate_claude(content);
 
         assert_eq!(migrated, content);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
         assert_eq!(notes.len(), 1);
     }
 
@@ -516,8 +516,8 @@ mod tests {
         let (second, changes, notes) = migrate_claude(&first);
 
         assert_eq!(first, second);
-        assert!(changes.is_empty());
-        assert!(notes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
+        assert_eq!(notes, Vec::<String>::new());
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
         assert!(migrated.contains("# Unrelated setting"));
         assert!(migrated.contains("model = \"gpt-5.5\""));
         assert_eq!(changes.len(), 1);
-        assert!(notes.is_empty());
+        assert_eq!(notes, Vec::<String>::new());
     }
 
     #[test]
@@ -547,7 +547,7 @@ mod tests {
             migrate_codex_settings_content(content).expect("migration should succeed");
 
         assert_eq!(migrated, content);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
         assert_eq!(notes.len(), 1);
         assert!(
             notes.first().is_some_and(
@@ -565,7 +565,7 @@ mod tests {
             migrate_codex_settings_content(&first).expect("migration should succeed");
 
         assert_eq!(first, second);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
     }
 
     #[test]
@@ -591,7 +591,7 @@ mod tests {
             migrate_codex_managed_config_content(content).expect("migration should succeed");
 
         assert_eq!(migrated, content);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
         assert_eq!(notes.len(), 1);
     }
 
@@ -616,7 +616,7 @@ mod tests {
             migrate_codex_requirements_content(content).expect("migration should succeed");
 
         assert_eq!(migrated, content);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
     }
 
     #[test]
@@ -626,7 +626,7 @@ mod tests {
             migrate_codex_requirements_content(content).expect("migration should succeed");
 
         assert_eq!(migrated, content);
-        assert!(changes.is_empty());
+        assert_eq!(changes, Vec::<String>::new());
         assert_eq!(notes.len(), 1);
     }
 

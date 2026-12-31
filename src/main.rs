@@ -611,8 +611,7 @@ fn collect_config_diagnostics(
     app_config: Option<&AppConfig>,
 ) -> Result<Vec<claudius::validation::Diagnostic>> {
     let mut diagnostics = app_config
-        .map(|config| claudius::validation::validate_app_config(config).diagnostics)
-        .unwrap_or_default();
+        .map_or_default(|config| claudius::validation::validate_app_config(config).diagnostics);
 
     diagnostics.extend(
         validate_mcp_server_sources(config_dir)?
@@ -836,8 +835,9 @@ fn validate_opencode_sources(config_dir: &std::path::Path, explicit: bool) -> Re
     }
 
     let mut warnings: Vec<String> = settings
-        .map(|map| opencode_settings::validate_opencode_settings(&serde_json::Value::Object(map)))
-        .unwrap_or_default()
+        .map_or_default(|map| {
+            opencode_settings::validate_opencode_settings(&serde_json::Value::Object(map))
+        })
         .into_iter()
         .map(|warning| format!("{}: {warning}", settings_path.display()))
         .collect();
@@ -874,10 +874,9 @@ fn validate_antigravity_sources(
     }
 
     let mut warnings: Vec<String> = settings
-        .map(|map| {
+        .map_or_default(|map| {
             antigravity_settings::validate_antigravity_settings(&serde_json::Value::Object(map))
         })
-        .unwrap_or_default()
         .into_iter()
         .map(|warning| format!("{}: {warning}", settings_path.display()))
         .collect();
@@ -1617,20 +1616,19 @@ fn handle_exit_status(status: std::process::ExitStatus) -> ! {
         if let Some(code) = status.code() {
             debug!("Command exited with code: {}", code);
             std::process::exit(code);
-        } else {
-            // Terminated by signal (Unix)
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::ExitStatusExt;
-                if let Some(signal) = status.signal() {
-                    error!("Command terminated by signal: {}", signal);
-                    // Exit with 128 + signal number (standard Unix convention)
-                    std::process::exit(128_i32.saturating_add(signal));
-                }
-            }
-            error!("Command terminated abnormally");
-            std::process::exit(1);
         }
+        // Terminated by signal (Unix)
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            if let Some(signal) = status.signal() {
+                error!("Command terminated by signal: {}", signal);
+                // Exit with 128 + signal number (standard Unix convention)
+                std::process::exit(128_i32.saturating_add(signal));
+            }
+        }
+        error!("Command terminated abnormally");
+        std::process::exit(1);
     }
     std::process::exit(0);
 }

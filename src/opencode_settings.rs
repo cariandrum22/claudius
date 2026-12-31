@@ -112,7 +112,7 @@ pub fn validate_opencode_settings(json: &Value) -> Vec<String> {
     let mcp_warnings = map
         .get(MCP_KEY)
         .and_then(Value::as_object)
-        .map(|mcp| {
+        .map_or_default(|mcp| {
             mcp.iter()
                 .filter(|(name, value)| *name != MCP_SERVERS_KEY && is_direct_legacy_mcp(value))
                 .map(|(name, _)| {
@@ -121,8 +121,7 @@ pub fn validate_opencode_settings(json: &Value) -> Vec<String> {
                     )
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
 
     legacy_key_warnings.chain(skills_warning).chain(mcp_warnings).collect()
 }
@@ -514,7 +513,7 @@ mod tests {
             })),
         );
 
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(
             converted,
             Some(json!({
@@ -703,7 +702,7 @@ mod tests {
 
         let (document, warnings) = render_opencode_config(&config).expect("render should succeed");
 
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(
             document,
             json!({
