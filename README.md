@@ -581,9 +581,13 @@ apply reports `changed=0` and preserves timestamps.
 | `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
 
 The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
+Reconcile any active Codex AGENTS.override.md before syncing Codex.
 Gemini keeps the default `GEMINI.md` in its discovery list even when a
 workspace changes the preferred filename. Sync uses that stable global file
-and checks the other discovered files for duplicate headings. Reconcile any
+and checks filenames from system settings, user settings and the current
+workspace hierarchy for collisions and duplicate headings. Run the check
+from each workspace that has its own settings. Other workspaces and future
+overrides are outside this check. Reconcile any
 old managed block in `~/.gemini/AGENTS.md` before switching. Antigravity also
 reads the Gemini file.
 With `all`, common rules go there once. An Antigravity sync reuses that file
@@ -611,12 +615,16 @@ Everything outside remains byte-for-byte intact. Malformed markers, linked
 targets and conflicting paths stop the operation. New files use mode 0600.
 Existing Unix permission bits are preserved. Sync refuses replacements that
 would change ownership or drop extended attributes or access control lists.
+On SELinux systems the staged file must have the same label as the original.
 Keep private directories free of symlinks. Discovery checks also reject
 ambiguous paths that differ only in ASCII letter case.
 
 Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
 changed existing file. Sync prepares all replacements first, then renames
-each atomically. On a write failure it attempts to restore earlier files.
+each atomically. Replacing existing files requires filesystem support for
+atomic exchange. Sync checks the displaced file before discarding it. If it
+cannot restore a concurrent edit safely, inspect the reported recovery path.
+On a write failure it attempts to restore earlier files.
 This cannot recover automatically from a process crash. Stop concurrent
 writers and inspect the backups before restoring any file manually.
 

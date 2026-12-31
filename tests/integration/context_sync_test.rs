@@ -45,7 +45,8 @@ mod tests {
 
     fn sync(home: &Path, agent: &str) -> Command {
         let mut cmd = Command::cargo_bin("claudius").expect("binary");
-        cmd.env("HOME", home)
+        cmd.current_dir(home)
+            .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("GEMINI_CLI_SYSTEM_SETTINGS_PATH", home.join("system.json"))
             .env("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", home.join("defaults.json"))
@@ -455,12 +456,51 @@ mod tests {
     }
 
     #[test]
+    fn codex_override_is_a_reader_and_blocks_inactive_updates() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".codex"))?;
+        let file = home.join(".codex/AGENTS.override.md");
+        fs::write(&file, "active")?;
+        sync(home, "codex").arg("--check").assert().code(2);
+        sync(home, "all").assert().code(2);
+        ensure!(!home.join(".codex/AGENTS.md").exists());
+        fs::remove_file(&file)?;
+        symlink("../.config/opencode/AGENTS.md", file)?;
+        sync(home, "opencode").assert().code(2);
+        Ok(())
+    }
+
+    #[test]
+    fn configured_gemini_readers_and_shared_headings() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let workspace = home.join("project");
+        fs::create_dir_all(workspace.join(".gemini"))?;
+        let settings = workspace.join(".gemini/settings.json");
+        fs::write(&settings, r#"{"context":{"fileName":["config/AGENTS.md"]}}"#)?;
+        overlay(home, "antigravity")?;
+        sync(home, "all").current_dir(&workspace).assert().code(2);
+        ensure!(!home.join(".gemini").exists());
+        fs::create_dir(home.join(".gemini"))?;
+        fs::write(overlay(home, "shared")?, "# Shared")?;
+        fs::write(&settings, r#"{"context":{"fileName":"custom.md"}}"#)?;
+        fs::write(home.join(".gemini/custom.md"), "# Shared")?;
+        sync(home, "all").current_dir(&workspace).assert().code(2);
+        fs::rename(home.join(".gemini/custom.md"), home.join(".gemini/AGENTS.md"))?;
+        sync(home, "all").assert().code(2);
+        Ok(())
+    }
+
+    #[test]
     fn allow_linked_home_but_reject_case_aliases() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
         let alias = home.join("alias");
         symlink(home, &alias)?;
         sync(&alias, "all").assert().success();
+        overlay(home, "claude-code")?;
+        sync(&alias, "claude").assert().success();
         sync(home, "antigravity")
             .env("OPENCODE_CONFIG_DIR", home.join(".GEMINI/config"))
             .assert()

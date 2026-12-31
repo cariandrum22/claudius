@@ -324,6 +324,7 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
+ "json-strip-comments",
  "pprof",
  "predicates",
  "pretty_assertions",
@@ -718,6 +719,15 @@ dependencies = [
  "futures-util",
  "tokio",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "json-strip-comments"
+version = "3.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6da542c53c54a5df6dc91dff7dab9f196fd5f860162694782525290c58f1de9"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
