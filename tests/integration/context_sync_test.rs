@@ -56,9 +56,14 @@ mod tests {
             .env_remove("OPENCODE_CONFIG")
             .env_remove("OPENCODE_CONFIG_CONTENT")
             .env_remove("GEMINI_CLI_HOME")
-            .env_remove("CLAUDIUS_CLAUDE_CODE_MANAGED_DIR")
-            .env_remove("CLAUDIUS_CODEX_REQUIREMENTS_PATH")
-            .env_remove("CLAUDIUS_CODEX_MANAGED_CONFIG_PATH")
+            .env("CLAUDIUS_CLAUDE_CODE_MANAGED_DIR", home.join("managed-claude"))
+            .env("CLAUDIUS_CODEX_REQUIREMENTS_PATH", home.join("managed-codex/requirements.toml"))
+            .env(
+                "CLAUDIUS_CODEX_MANAGED_CONFIG_PATH",
+                home.join("managed-codex/managed_config.toml"),
+            )
+            .env("CLAUDIUS_CODEX_SYSTEM_CONFIG_PATH", home.join("managed-codex/config.toml"))
+            .env("CLAUDIUS_OPENCODE_SYSTEM_DIR", home.join("managed-opencode"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .args(["context", "sync", "--global", "--agent", agent]);
         cmd
@@ -265,6 +270,49 @@ mod tests {
     fn local_guard(home: &Path) -> Result<()> {
         fs::create_dir_all(home.join(".claude"))?;
         fs::write(home.join(".claude/AGENTS.md"), "Use shared instructions only.\n")?;
+        Ok(())
+    }
+
+    #[test]
+    fn opencode_jsonc_trailing_commas_are_accepted() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::write(
+            home.join("workspace/opencode.jsonc"),
+            r#"{"instructions":["local.md",], /* comment */}"#,
+        )?;
+        sync(home, "all").assert().success();
+        sync(home, "all").arg("--check").assert().success();
+        Ok(())
+    }
+
+    #[test]
+    fn reject_extra_gemini_roots_and_url_like_file_substitutions() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        sync(home, "codex")
+            .env("OPENCODE_CONFIG_CONTENT", r#"{"prompt":"{file:http://AGENTS.md}"}"#)
+            .assert()
+            .code(2);
+        fs::create_dir(home.join(".gemini"))?;
+        fs::write(
+            home.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"AGENTS.md","includeDirectories":["~/.codex"],"loadMemoryFromIncludeDirectories":true}}"#,
+        )?;
+        sync(home, "codex").assert().code(2);
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn gemini_imports_preserve_non_ascii_whitespace() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".gemini"))?;
+        symlink("config/AGENTS.md", home.join(".gemini/private\u{a0}copy.md"))?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "@./private\u{a0}copy.md")?;
+        overlay(home, "antigravity")?;
+        sync(home, "all").assert().code(2);
         Ok(())
     }
 
@@ -935,6 +983,11 @@ mod tests {
         fs::write(&path, "original")?;
         match rustix::fs::setxattr(&path, "user.test", b"value", rustix::fs::XattrFlags::empty()) {
             Ok(()) => {
+                fs::create_dir_all(home.join(".gemini/config"))?;
+                let alternate = home.join(".gemini/config/GEMINI.md");
+                fs::rename(&path, &alternate)?;
+                sync(home, "gemini").assert().success();
+                fs::rename(&alternate, &path)?;
                 sync(home, "codex")
                     .assert()
                     .code(2)

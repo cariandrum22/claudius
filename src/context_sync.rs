@@ -181,7 +181,7 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
     if wants("codex") {
         let active = home_path(home, codex.with_file_name("AGENTS.override.md"));
         ensure!(
-            snapshot(&active)?.is_none_or(|s| s.bytes.iter().all(u8::is_ascii_whitespace)),
+            discovery_bytes(&active)?.is_none_or(|s| s.iter().all(u8::is_ascii_whitespace)),
             "Reconcile active Codex AGENTS.override.md before sync"
         );
         result.push(Target { agent: "codex", path: codex, common: true });
@@ -331,6 +331,15 @@ fn gemini_readers(
             .context("Invalid Gemini settings")?;
         let value: serde_json::Value =
             serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid Gemini settings"))?;
+        for dirs in [value.pointer("/context/includeDirectories"), value.get("includeDirectories")]
+            .into_iter()
+            .flatten()
+        {
+            ensure!(
+                dirs.as_array().is_some_and(Vec::is_empty),
+                "Cannot isolate additional Gemini context roots"
+            );
+        }
         for setting in [value.pointer("/context/fileName"), value.get("contextFileName")]
             .into_iter()
             .flatten()
@@ -361,9 +370,15 @@ fn opencode_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
         agent_paths::opencode_config_dir(home),
         agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode"),
         home.join(".opencode"),
-        PathBuf::from("/etc/opencode"),
-        #[cfg(target_os = "macos")]
-        PathBuf::from("/Library/Application Support/opencode"),
+        agent_dir(
+            Path::new("/"),
+            "CLAUDIUS_OPENCODE_SYSTEM_DIR",
+            if cfg!(target_os = "macos") {
+                "Library/Application Support/opencode"
+            } else {
+                "etc/opencode"
+            },
+        ),
     ];
     for parent in cwd.ancestors() {
         dirs.extend([parent.to_path_buf(), parent.join(".opencode")]);
@@ -391,6 +406,7 @@ fn opencode_substitutions<'a>(
             for tail in text.split("{file:").skip(1) {
                 let (file, _) = tail.split_once('}').context("Invalid file substitution")?;
                 ensure!(!file.trim().is_empty(), "Empty file substitution");
+                ensure!(!file.contains("://"), "Expected a local OpenCode file substitution");
                 names.push(file.trim());
             }
         },
@@ -416,7 +432,9 @@ fn check_instructions(
     targets: &[PathBuf],
     imports: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    json_strip_comments::strip_comments_in_place(&mut json).context("Invalid OpenCode settings")?;
+    // This parser strips both comments and trailing commas in JSONC.
+    json_strip_comments::strip_comments_in_place(&mut json)
+        .map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
     let value: serde_json::Value =
         serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
     let mut names = Vec::new();
@@ -555,7 +573,7 @@ fn codex_paths(
     let mut files = BTreeSet::from([
         home.join(".codex/config.toml"),
         agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
-        PathBuf::from("/etc/codex/config.toml"),
+        agent_dir(Path::new("/"), "CLAUDIUS_CODEX_SYSTEM_CONFIG_PATH", "etc/codex/config.toml"),
         agent_paths::codex_managed_config_path(),
         agent_paths::codex_requirements_path(),
     ]);
@@ -791,7 +809,8 @@ fn collect_imports(
     targets: &[PathBuf],
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    for raw in body.split_whitespace().filter_map(|token| {
+    let tokens = body.split_whitespace().chain(body.split([' ', '\t', '\r', '\n']));
+    for raw in tokens.filter_map(|token| {
         token
             .trim_start_matches(['"', '\'', '<', '(', '[', '\x60', '*'])
             .strip_prefix('@')
@@ -957,8 +976,22 @@ fn inspect(file: fs::File, path: &Path) -> Result<Snapshot> {
     })
 }
 
+// Discovery does not replace the file. Check the open inode and read
+// bounded content without imposing replacement metadata requirements.
+fn discovery_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    let Some(meta) = metadata(path)? else { return Ok(None) };
+    ensure!(meta.is_file(), "Unsafe discovery file");
+    let file = open_regular(path)?;
+    let opened = file.metadata()?;
+    ensure!(
+        opened.nlink() == 1 && (opened.dev(), opened.ino()) == (meta.dev(), meta.ino()),
+        "Unsafe discovery link"
+    );
+    bounded(file).map(Some)
+}
+
 fn has_block(path: &Path) -> Result<bool> {
-    snapshot(path)?.map_or(Ok(false), |old| Ok(bounds(&old.bytes)?.is_some()))
+    discovery_bytes(path)?.map_or(Ok(false), |old| Ok(bounds(&old)?.is_some()))
 }
 
 // The range excludes line endings after END, even for CRLF and files without a final newline.
@@ -1054,10 +1087,10 @@ fn check_unmanaged(bytes: &[u8], start: usize, end: usize, body: &str) -> Result
 
 // Antigravity also discovers the Gemini file. Never append a second common block.
 fn check_dedicated(path: &Path, common: &str) -> Result<()> {
-    let Some(old) = snapshot(path)? else { return Ok(()) };
-    if let Some((start, end)) = bounds(&old.bytes)? {
-        check_unmanaged(&old.bytes, start, end, common)?;
-        let managed = old.bytes.get(start..end).context("Invalid managed range")?;
+    let Some(old) = discovery_bytes(path)? else { return Ok(()) };
+    if let Some((start, end)) = bounds(&old)? {
+        check_unmanaged(&old, start, end, common)?;
+        let managed = old.get(start..end).context("Invalid managed range")?;
         ensure!(
             std::str::from_utf8(managed)?
                 .lines()
@@ -1070,7 +1103,7 @@ fn check_dedicated(path: &Path, common: &str) -> Result<()> {
             "Reconcile standalone Antigravity rules before sharing Gemini context"
         );
     } else {
-        check_headings(&old.bytes, common)?;
+        check_headings(&old, common)?;
     }
     Ok(())
 }
@@ -1116,7 +1149,7 @@ fn check_claude_fallback(home: &Path, target: &Target, common: &[String]) -> Res
     {
         let guard = target.path.with_file_name("AGENTS.md");
         ensure!(
-            snapshot(&guard)?.is_some_and(|s| std::str::from_utf8(&s.bytes)
+            discovery_bytes(&guard)?.is_some_and(|s| std::str::from_utf8(&s)
                 .is_ok_and(|text| text.trim() == "Use shared instructions only."
                     || common.first().is_some_and(|public| text.trim() == public.trim()))),
             "Create a shared AGENTS.md beside CLAUDE.md to prevent local OpenCode fallback"
@@ -1127,7 +1160,7 @@ fn check_claude_fallback(home: &Path, target: &Target, common: &[String]) -> Res
             agent_paths::opencode_config_dir(home).join("AGENTS.md"),
             default_opencode(home),
         ]) {
-            ensure!(snapshot(&home_path(home,native))?.is_some_and(|s|!s.bytes.iter().all(u8::is_ascii_whitespace)),
+            ensure!(discovery_bytes(&home_path(home,native))?.is_some_and(|s|!s.iter().all(u8::is_ascii_whitespace)),
               "Create native OpenCode instructions for both active and default profiles before syncing Claude private rules");
         }
     }

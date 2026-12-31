@@ -591,7 +591,11 @@ and checks filenames from system settings, user settings and the current
 workspace hierarchy for collisions and duplicate headings. Run the check
 from each workspace that has its own settings. Other workspaces and future
 overrides are outside this check. Sync rejects a nonempty `GEMINI_CLI_HOME`
-and environment expressions in Gemini context filenames. Reconcile any
+and environment expressions in Gemini context filenames. Additional Gemini
+include directories must be empty. Nonstandard system configuration paths
+can be specified with `CLAUDIUS_CODEX_SYSTEM_CONFIG_PATH` and
+`CLAUDIUS_OPENCODE_SYSTEM_DIR`. Keep them aligned with the agents' actual
+system configuration. Reconcile any
 old managed block in `~/.gemini/AGENTS.md` before switching. Antigravity also
 reads the Gemini file.
 With `all`, common rules go there once. An Antigravity sync reuses that file
