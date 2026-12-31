@@ -610,6 +610,11 @@ Shared rules follow public rules, then agent rules, each group sorted by filenam
 Run sync from a workspace outside the destination directories and their
 ancestors. Sync refuses shared and scoped private output below the working directory
 because descendant instruction files can refer to the same path.
+When `rules.private/` exists, sync scans the working tree, including hidden
+directories, for standard instruction files and configured Gemini filenames.
+It checks links and indirect imports before writing. Directory symlinks,
+unreadable directories, or more than one million directory entries and filename
+probes combined stop the scan. Run from a smaller trusted workspace if needed.
 The same name restrictions apply. The CLI rejects `gemini/` private rules because
 the file is shared. Before adding Claude-only rules to the default Claude file,
 run `claudius context sync --global --agent opencode` and keep its native

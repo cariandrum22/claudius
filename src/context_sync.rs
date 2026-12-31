@@ -520,16 +520,64 @@ fn check_opencode(
     Ok(())
 }
 
+const WORKSPACE_NAMES: [&str; 5] =
+    ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"];
+
+fn descendant_readers(
+    home: &Path,
+    extra: &BTreeSet<PathBuf>,
+    targets: &[Target],
+) -> Result<BTreeSet<PathBuf>> {
+    let mut dirs = vec![std::env::current_dir()?];
+    let mut paths = BTreeSet::new();
+    let mut names = WORKSPACE_NAMES.map(PathBuf::from).to_vec();
+    for file in extra {
+        names.push(file.strip_prefix(home.join(".gemini"))?.to_owned());
+    }
+    let mut remaining = 1_000_000usize;
+    while let Some(dir) = dirs.pop() {
+        for name in &names {
+            remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
+            let path = dir.join(name);
+            if metadata(&path)?.is_some() {
+                paths.insert(path);
+                ensure!(paths.len() <= 512, "Too many workspace instructions");
+            }
+        }
+        for item in fs::read_dir(&dir)? {
+            remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
+            let entry = item?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_symlink() {
+                let resolved = resolve_reader(&entry.path(), &mut 40)?;
+                let unsafe_link = metadata(&resolved)?.map_or_else(
+                    || targets.iter().any(|t| overlaps(&resolved, &t.path)),
+                    |meta| meta.is_dir(),
+                );
+                ensure!(!unsafe_link, "Cannot isolate linked workspace directory or target");
+            }
+        }
+    }
+    Ok(paths)
+}
+
 fn workspace_files(
     home: &Path,
+    root: &Path,
+    targets: &[Target],
     extra: &BTreeSet<PathBuf>,
     settings: &mut BTreeSet<PathBuf>,
 ) -> Result<BTreeSet<PathBuf>> {
-    let mut paths = BTreeSet::new();
+    let mut paths = if metadata(&root.join("rules.private"))?.is_some() {
+        descendant_readers(home, extra, targets)?
+    } else {
+        BTreeSet::new()
+    };
     let global = home.join(".gemini");
     for parent in std::env::current_dir()?.ancestors() {
-        for name in ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"]
-        {
+        for name in WORKSPACE_NAMES {
             paths.insert(parent.join(name));
         }
         for name in [
@@ -739,7 +787,7 @@ fn check_paths(
             check_dedicated(file, common)?;
         }
     }
-    let workspace = workspace_files(home, &extra, &mut settings)?;
+    let workspace = workspace_files(home, root, targets, &extra, &mut settings)?;
     let mut imports = BTreeSet::new();
     let mut protected = BTreeSet::from([root.join("rules.private")]);
     let mut foreign = protected.clone();

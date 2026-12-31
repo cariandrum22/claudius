@@ -621,6 +621,37 @@ mod tests {
     }
 
     #[test]
+    fn nested_readers_cannot_import_an_external_private_target() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        let child = home.join("workspace/nested/project");
+        fs::create_dir_all(&child)?;
+        let reader = child.join("GEMINI.md");
+        symlink(home.join(".codex/AGENTS.md"), &reader)?;
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(&reader)?;
+        fs::write(&reader, "@./notes.md")?;
+        fs::write(child.join("notes.md"), "@~/.codex/AGENTS.md")?;
+        sync(home, "codex").arg("--dry-run").assert().code(2);
+        fs::remove_file(reader)?;
+        fs::create_dir_all(home.join(".gemini"))?;
+        fs::write(home.join(".gemini/settings.json"), r#"{"context":{"fileName":"notes.md"}}"#)?;
+        sync(home, "codex").arg("--check").assert().code(2);
+        ensure!(!home.join(".codex").exists());
+        fs::write(child.join("notes.md"), "ordinary text")?;
+        let link = child.join("linked");
+        symlink(home.join(".codex"), &link)?;
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(&link)?;
+        symlink(home, &link)?;
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(link)?;
+        sync(home, "codex").assert().success();
+        Ok(())
+    }
+
+    #[test]
     fn descendant_alias_and_managed_policy_import_block_private_writes() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
