@@ -390,6 +390,35 @@ fn check_opencode(home: &Path, targets: &[Target], files: &BTreeSet<PathBuf>) ->
     Ok(())
 }
 
+fn workspace_files(home: &Path, extra: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
+    let mut paths = BTreeSet::new();
+    let global = home.join(".gemini");
+    for parent in std::env::current_dir()?.ancestors() {
+        for name in [
+            "AGENTS.md",
+            "AGENTS.override.md",
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+            "GEMINI.md",
+            ".mcp.json",
+            ".agents/mcp_config.json",
+            ".codex/config.toml",
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+        ] {
+            paths.insert(parent.join(name));
+        }
+        for file in extra {
+            paths.insert(parent.join(file.strip_prefix(&global)?));
+        }
+        if parent == home {
+            break;
+        }
+        paths.insert(parent.join(".claude/CLAUDE.md"));
+    }
+    Ok(paths)
+}
+
 fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Result<()> {
     for (index, target) in targets.iter().enumerate() {
         ensure!(
@@ -397,7 +426,7 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
             "Overlapping instruction targets"
         );
     }
-    let settings = gemini_settings(home)?;
+    let mut settings = gemini_settings(home)?;
     let extra = gemini_readers(home, &settings).context("Inspecting Gemini settings")?;
     if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
         for file in &extra {
@@ -405,6 +434,7 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target], common: &str) -> Re
             check_dedicated(file, common)?;
         }
     }
+    settings.extend(workspace_files(home, &extra)?);
     let readers = [
         ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.override.md")),
         ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
@@ -444,6 +474,17 @@ fn check_sources(
         root.join("rules.private"),
         root.join("global_context.toml"),
         crate::app_config::AppConfig::config_path()?,
+        home.join(".claude.json"),
+        home.join(".claude/settings.json"),
+        home.join(".claude/settings.local.json"),
+        agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join(".claude.json"),
+        agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("settings.local.json"),
+        agent_paths::claude_code_managed_settings_path(),
+        agent_paths::claude_code_managed_mcp_path(),
+        agent_paths::codex_requirements_path(),
+        agent_paths::codex_managed_config_path(),
+        agent_paths::antigravity_shared_config_dir(home).join("mcp_config.json"),
+        agent_paths::antigravity_cli_dir(home).join("settings.json"),
         agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"),
         agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
     ]
@@ -454,7 +495,7 @@ fn check_sources(
         for target in targets {
             ensure!(
                 !overlaps(&resolved, &target.path) && !overlaps(&source, &target.path),
-                "Instruction path overlaps rule sources or configuration"
+                "Instruction path overlaps rule sources or configuration or workspace files"
             );
         }
     }

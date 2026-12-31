@@ -370,6 +370,48 @@ mod tests {
     }
 
     #[test]
+    fn workspace_and_ancestor_readers_cannot_receive_private_overlays() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let project = home.join("project");
+        let child = project.join("child");
+        fs::create_dir_all(project.join(".gemini"))?;
+        fs::create_dir(&child)?;
+        overlay(home, "codex")?;
+        fs::write(
+            project.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"AGENTS.md"}}"#,
+        )?;
+        for base in [&project, &child] {
+            sync(home, "codex").current_dir(&child).env("CODEX_HOME", base).assert().code(2);
+            ensure!(!base.join("AGENTS.md").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_config_links_are_protected() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let target = home.join(".gemini/config/AGENTS.md");
+        fs::create_dir_all(home.join(".gemini/config"))?;
+        fs::create_dir_all(home.join(".gemini/antigravity-cli"))?;
+        fs::write(&target, "{}")?;
+        for file in [
+            ".gemini/config/mcp_config.json",
+            ".gemini/antigravity-cli/settings.json",
+            ".claude.json",
+        ] {
+            let path = home.join(file);
+            symlink(&target, &path)?;
+            sync(home, "antigravity").assert().code(2);
+            ensure!(fs::read_to_string(&target)? == "{}");
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn application_config_alias_without_xdg_is_protected() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
