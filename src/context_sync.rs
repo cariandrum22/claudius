@@ -276,7 +276,7 @@ fn check_access(file: &fs::File, path: &Path) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     let _ = path;
     ensure!(
-        rustix::fs::flistxattr_query(file)? == 0,
+        rustix::fs::flistxattr_query(file).context("Cannot inspect access metadata")? == 0,
         "Cannot preserve extended attributes or ACLs"
     );
     #[cfg(target_os = "macos")]
@@ -618,6 +618,11 @@ mod tests {
         let last = root.join("last");
         fs::write(&first, "original")?;
         fs::set_permissions(&first, fs::Permissions::from_mode(0o600))?;
+        if rustix::fs::flistxattr_query(fs::File::open(&first)?) == Err(rustix::io::Errno::NOTSUP) {
+            ensure!(snapshot(&first).is_err());
+            ensure!(fs::read_to_string(&first)? == "original");
+            return Ok(());
+        }
         let mut changes = Vec::new();
         for path in [first.clone(), root.join("new"), last.clone()] {
             let target = Target { path, agent: "codex", common: true };

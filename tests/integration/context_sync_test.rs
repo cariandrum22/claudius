@@ -20,6 +20,29 @@ mod tests {
         Ok(home)
     }
 
+    // Some sandbox filesystems reject even listing extended attributes.
+    // In that case exercise the refusal path instead of expecting a write.
+    macro_rules! writable_fixture {
+        () => {{
+            let fixture = setup()?;
+            let probe = fixture.path().join(".config/claudius/global_context.toml");
+            if rustix::fs::flistxattr_query(fs::File::open(probe)?)
+                == Err(rustix::io::Errno::NOTSUP)
+            {
+                let target = fixture.path().join(".codex/AGENTS.md");
+                fs::create_dir(fixture.path().join(".codex"))?;
+                fs::write(&target, "unchanged")?;
+                sync(fixture.path(), "codex")
+                    .assert()
+                    .code(2)
+                    .stderr(predicate::str::contains("Cannot inspect access metadata"));
+                ensure!(fs::read_to_string(target)? == "unchanged");
+                return Ok(());
+            }
+            fixture
+        }};
+    }
+
     fn sync(home: &Path, agent: &str) -> Command {
         let mut cmd = Command::cargo_bin("claudius").expect("binary");
         cmd.env("HOME", home)
@@ -52,7 +75,7 @@ mod tests {
 
     #[test]
     fn sync_preserves_bytes_and_is_read_only_when_clean() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let file = home.join(".codex/AGENTS.md");
         fs::create_dir(home.join(".codex"))?;
@@ -92,7 +115,7 @@ mod tests {
 
     #[test]
     fn private_rules_are_scoped_and_missing_inputs_are_not_pruned() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let root = home.join(".config/claudius/rules.private/codex");
         fs::create_dir_all(&root)?;
@@ -128,7 +151,7 @@ mod tests {
 
     #[test]
     fn shared_discovery_avoids_duplicate_rules() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         fs::create_dir(home.join(".gemini"))?;
         fs::write(home.join(".gemini/settings.json"), r#"{"context":{"fileName":["AGENTS.md"]}}"#)?;
@@ -159,7 +182,7 @@ mod tests {
 
     #[test]
     fn migration_rejects_duplicate_headings_and_broad_private_permissions() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let target = home.join(".codex/AGENTS.md");
         fs::create_dir(home.join(".codex"))?;
@@ -189,7 +212,7 @@ mod tests {
 
     #[test]
     fn mutable_public_links_cannot_publish_private_rules() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let root = home.join(".config/claudius");
         let source = overlay(home, "codex")?;
@@ -213,7 +236,7 @@ mod tests {
 
     #[test]
     fn routing_checks_selected_writes_against_other_readers() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         overlay(home, "antigravity")?;
         for var in ["CODEX_HOME", "OPENCODE_CONFIG_DIR"] {
@@ -233,7 +256,7 @@ mod tests {
 
     #[test]
     fn claude_private_requires_native_opencode_file() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         overlay(home, "claude-code")?;
         sync(home, "claude").assert().code(2);
@@ -258,7 +281,7 @@ mod tests {
 
     #[test]
     fn gemini_global_file_is_discovered_across_workspace_overrides() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let agents = r#"{"context":{"fileName":"AGENTS.md"}}"#;
         let gemini = r#"{"context":{"fileName":["GEMINI.md"]}}"#;
@@ -279,7 +302,7 @@ mod tests {
 
     #[test]
     fn shared_discovery_checks_unmanaged_headings_and_accepts_empty_blocks() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         fs::create_dir_all(home.join(".gemini/config"))?;
         let file = home.join(".gemini/GEMINI.md");
@@ -348,7 +371,7 @@ mod tests {
 
     #[test]
     fn gemini_comments_and_duplicate_checks_cover_all_discovered_files() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let gemini = home.join(".gemini");
         fs::create_dir_all(gemini.join("config"))?;
@@ -382,7 +405,7 @@ mod tests {
 
     #[test]
     fn ignore_code_examples_on_both_sides_of_heading_check() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         fs::create_dir(home.join(".codex"))?;
         fs::write(
@@ -413,7 +436,7 @@ mod tests {
 
     #[test]
     fn allow_linked_home_but_reject_case_aliases() -> Result<()> {
-        let dir = setup()?;
+        let dir = writable_fixture!();
         let home = dir.path();
         let alias = home.join("alias");
         symlink(home, &alias)?;
@@ -433,14 +456,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn refuse_to_drop_extended_attributes() -> Result<()> {
-        let dir = setup()?;
+    fn protect_extended_attributes_when_supported() -> Result<()> {
+        let dir = writable_fixture!();
         let home = dir.path();
         fs::create_dir(home.join(".codex"))?;
         let path = home.join(".codex/AGENTS.md");
         fs::write(&path, "original")?;
-        rustix::fs::setxattr(&path, "user.test", b"value", rustix::fs::XattrFlags::empty())?;
-        sync(home, "codex").assert().code(2);
+        match rustix::fs::setxattr(&path, "user.test", b"value", rustix::fs::XattrFlags::empty()) {
+            Ok(()) => {
+                sync(home, "codex")
+                    .assert()
+                    .code(2)
+                    .stderr(predicate::str::contains("Cannot preserve extended attributes"));
+            },
+            Err(rustix::io::Errno::NOTSUP) => {
+                // A sandbox may allow listing but forbid creating attributes.
+                ensure!(rustix::fs::flistxattr_query(fs::File::open(&path)?)? == 0);
+                sync(home, "codex").arg("--check").assert().code(1);
+            },
+            Err(err) => return Err(err.into()),
+        }
         ensure!(fs::read_to_string(path)? == "original");
         Ok(())
     }
