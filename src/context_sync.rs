@@ -581,10 +581,13 @@ fn discover_workspace(home: &Path, root: &Path, targets: &[Target]) -> Result<Wo
         remaining: 1_000_000,
         ..Workspace::default()
     };
-    if metadata(&root.join("rules.private"))?.is_none() {
+    let cwd = std::env::current_dir()?;
+    if metadata(&root.join("rules.private"))?.is_none()
+        && !targets.iter().any(|t| overlaps(&cwd, &t.path))
+    {
         return Ok(scan);
     }
-    let mut dirs = vec![std::env::current_dir()?];
+    let mut dirs = vec![cwd];
     while let Some(dir) = dirs.pop() {
         let in_rules = dir.ancestors().any(|p| has_suffix(p, ".claude/rules"));
         for item in fs::read_dir(&dir)? {
@@ -1097,6 +1100,16 @@ struct Snapshot {
 fn check_access(file: &fs::File, path: &Path) -> Result<Option<Vec<u8>>> {
     #[cfg(not(target_os = "macos"))]
     let _ = path;
+    #[cfg(target_os = "macos")]
+    {
+        let result = std::process::Command::new("/bin/ls").args(["-lde"]).arg(path).output()?;
+        ensure!(
+            result.status.success()
+                && result.stdout.get(10) != Some(&b'+')
+                && result.stdout.split_inclusive(|b| *b == b'\n').count() == 1,
+            "Cannot preserve macOS ACL"
+        );
+    }
     let size = rustix::fs::flistxattr_query(file).context("Cannot inspect access metadata")?;
     if size > 0 {
         let mut names = vec![0; size];
@@ -1109,16 +1122,6 @@ fn check_access(file: &fs::File, path: &Path) -> Result<Option<Vec<u8>>> {
         let size_read = rustix::fs::fgetxattr(file, "security.selinux", label.as_mut_slice())?;
         label.truncate(size_read);
         return Ok(Some(label));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let result = std::process::Command::new("/bin/ls").args(["-lde"]).arg(path).output()?;
-        ensure!(
-            result.status.success()
-                && result.stdout.get(10) != Some(&b'+')
-                && result.stdout.split_inclusive(|b| *b == b'\n').count() == 1,
-            "Cannot preserve macOS ACL"
-        );
     }
     Ok(None)
 }

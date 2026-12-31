@@ -613,7 +613,8 @@ Shared rules follow public rules, then agent rules, each group sorted by filenam
 Run sync from a workspace outside the destination directories and their
 ancestors. Sync refuses shared and scoped private output below the working directory
 because descendant instruction files can refer to the same path.
-When `rules.private/` exists, sync scans the working tree, including hidden
+When `rules.private/` exists or a destination overlaps the working tree,
+sync scans the working tree, including hidden
 directories, for standard instruction files, nested Claude rules, configured
 Gemini filenames and Codex fallback filenames.
 The scan reads descendant Gemini, Codex and OpenCode settings before checking

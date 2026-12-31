@@ -651,6 +651,22 @@ mod tests {
     }
 
     #[test]
+    fn public_target_inside_workspace_cannot_alias_descendant_settings() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let codex = home.join("workspace/tools");
+        let gemini = home.join("workspace/child/.gemini");
+        fs::create_dir_all(&codex)?;
+        fs::create_dir_all(&gemini)?;
+        let target = codex.join("AGENTS.md");
+        fs::write(&target, "{}")?;
+        symlink(&target, gemini.join("settings.json"))?;
+        sync(home, "codex").env("CODEX_HOME", &codex).assert().code(2);
+        ensure!(fs::read_to_string(target)? == "{}");
+        Ok(())
+    }
+
+    #[test]
     fn nested_agent_settings_select_additional_readers() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
@@ -1128,6 +1144,30 @@ mod tests {
             .env("CLAUDE_CONFIG_DIR", home.join(".CLAUDE"))
             .assert()
             .code(2);
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn labeled_private_file_still_checks_macos_acl() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let file = overlay(home, "codex")?;
+        ensure!(std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "security.selinux", "test"])
+            .arg(&file)
+            .status()?
+            .success());
+        ensure!(std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read"])
+            .arg(&file)
+            .status()?
+            .success());
+        sync(home, "codex")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("Cannot preserve macOS ACL"));
+        ensure!(!home.join(".codex").exists());
         Ok(())
     }
 
