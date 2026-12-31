@@ -1983,5 +1983,6 @@ fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn run_context_sync(_args: &cli::SyncContextArgs) -> Result<()> {
-    anyhow::bail!("Global context sync is supported only on Linux and macOS")
+    eprintln!("Global context sync is supported only on Linux and macOS");
+    std::process::exit(2)
 }

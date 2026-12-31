@@ -13,6 +13,7 @@ mod tests {
     fn setup() -> Result<TempDir> {
         let home = TempDir::new_in(std::env::temp_dir().canonicalize()?)?;
         let root = home.path().join(".config/claudius");
+        fs::create_dir(home.path().join("workspace"))?;
         fs::create_dir_all(root.join("rules"))?;
         fs::write(root.join("global_context.toml"), "rules = ['second', 'first']\n")?;
         fs::write(root.join("rules/first.md"), "# First\n")?;
@@ -45,7 +46,7 @@ mod tests {
 
     fn sync(home: &Path, agent: &str) -> Command {
         let mut cmd = Command::cargo_bin("claudius").expect("binary");
-        cmd.current_dir(home)
+        cmd.current_dir(home.join("workspace"))
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("GEMINI_CLI_SYSTEM_SETTINGS_PATH", home.join("system.json"))
@@ -414,6 +415,48 @@ mod tests {
             .assert()
             .code(2);
         ensure!(!reader.join("AGENTS.md").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn check_gemini_descendants_and_claude_rules() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        let project = home.join("project");
+        fs::create_dir_all(project.join(".gemini"))?;
+        fs::write(
+            project.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"AGENTS.md"}}"#,
+        )?;
+        sync(home, "codex")
+            .current_dir(&project)
+            .env("CODEX_HOME", project.join("child"))
+            .assert()
+            .code(2);
+        let rules = home.join(".claude/rules");
+        sync(home, "codex").env("CODEX_HOME", &rules).assert().code(2);
+        fs::create_dir_all(rules.join("nested"))?;
+        let file = rules.join("nested/reader.md");
+        symlink(home.join(".codex/AGENTS.md"), &file)?;
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(&file)?;
+        fs::write(file, "@~/.codex/AGENTS.md")?;
+        sync(home, "codex").assert().code(2);
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn literal_import_keeps_trailing_punctuation() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".gemini"))?;
+        symlink("config/AGENTS.md", home.join(".gemini/private."))?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "@./private.")?;
+        overlay(home, "antigravity")?;
+        sync(home, "all").assert().code(2);
+        ensure!(!home.join(".gemini/GEMINI.md").exists());
         Ok(())
     }
 

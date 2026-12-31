@@ -266,8 +266,27 @@ fn gemini_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
     Ok(paths)
 }
 
-fn gemini_readers(home: &Path, settings: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
+fn check_descendants(name: &str, targets: &[Target]) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    for target in targets.iter().filter(|t| t.agent != "gemini") {
+        if overlaps(&cwd, &target.path) {
+            let filename = Path::new(name).file_name().context("Missing context filename")?;
+            ensure!(
+                !target.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(filename)),
+                "Sync target is a possible Gemini workspace descendant"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn gemini_readers(
+    home: &Path,
+    settings: &BTreeSet<PathBuf>,
+    targets: &[Target],
+) -> Result<BTreeSet<PathBuf>> {
     let mut readers = BTreeSet::new();
+    check_descendants("GEMINI.md", targets)?;
     for file in settings {
         if metadata(file)?.is_none() {
             continue;
@@ -292,6 +311,7 @@ fn gemini_readers(home: &Path, settings: &BTreeSet<PathBuf>) -> Result<BTreeSet<
                         && Path::new(name).components().all(|c| matches!(c, Component::Normal(_))),
                     "Unsafe Gemini context filename"
                 );
+                check_descendants(name, targets)?;
                 if !matches!(name, "GEMINI.md" | "AGENTS.md") {
                     readers.insert(home.join(".gemini").join(name));
                 }
@@ -508,6 +528,45 @@ fn global_readers(home: &Path) -> [(&'static str, PathBuf); 9] {
     ]
 }
 
+fn claude_rules(
+    home: &Path,
+    settings: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<(&'static str, PathBuf)>> {
+    let mut dirs = BTreeSet::from([
+        home.join(".claude/rules"),
+        agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("rules"),
+        agent_paths::claude_code_managed_dir().join("rules"),
+    ]);
+    for parent in std::env::current_dir()?.ancestors() {
+        dirs.insert(parent.join(".claude/rules"));
+        if parent == home {
+            break;
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut readers = Vec::new();
+    while let Some(dir) = dirs.pop_first() {
+        settings.insert(dir.clone());
+        let resolved = resolve_reader(&dir, &mut 40)?;
+        if !seen.insert(resolved.clone()) || metadata(&resolved)?.is_none() {
+            continue;
+        }
+        ensure!(seen.len() <= 512, "Too many Claude rule directories");
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let dest = resolve_reader(&path, &mut 40)?;
+            if metadata(&dest)?.is_some_and(|m| m.is_dir()) {
+                dirs.insert(path);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+                readers.push(("claude-code", path));
+            } else if metadata(&path)?.is_some_and(|m| m.is_symlink()) {
+                settings.insert(path);
+            }
+        }
+    }
+    Ok(readers)
+}
+
 fn check_paths(
     home: &Path,
     root: &Path,
@@ -521,7 +580,7 @@ fn check_paths(
         );
     }
     let mut settings = gemini_settings(home)?;
-    let extra = gemini_readers(home, &settings).context("Inspecting Gemini settings")?;
+    let extra = gemini_readers(home, &settings, targets).context("Inspecting Gemini settings")?;
     if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
         for file in &extra {
             ensure!(!has_block(file)?, "Reconcile additional Gemini context");
@@ -534,6 +593,7 @@ fn check_paths(
     for (reader, file) in global_readers(home)
         .into_iter()
         .chain(codex_paths(home, &mut settings)?)
+        .chain(claude_rules(home, &mut settings)?)
         .chain(extra.into_iter().map(|path| ("gemini", path)))
     {
         let resolved = resolve_reader(&file, &mut 40)?;
@@ -611,30 +671,33 @@ fn collect_imports(
         if raw.is_empty() || !token.starts_with(raw) {
             continue;
         }
-        let name = raw
+        let trimmed = raw
             .trim_matches(['"', '\'', '<', '>', '(', ')', '[', ']', '\x60', ',', ';', ':'])
             .trim_end_matches('.');
-        if name.is_empty() {
-            continue;
-        }
-        ensure!(
-            !name.contains(['*', '?', '{', '$', '\\']),
-            "Dynamic context import cannot be isolated"
-        );
-        let file = name.strip_prefix("~/").map_or_else(|| base.join(name), |rest| home.join(rest));
-        let resolved = resolve_reader(&file, &mut 40)?;
-        for target in targets {
+        for name in BTreeSet::from([raw, trimmed]) {
+            if name.is_empty() {
+                continue;
+            }
             ensure!(
-                !overlaps(&resolved, target) && !overlaps(&file, target),
-                "Context import overlaps a sync target"
+                !name.contains(['*', '?', '{', '$', '\\']),
+                "Dynamic context import cannot be isolated"
             );
-        }
-        if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
-            ensure!(
-                resolved.starts_with(home) || resolved.starts_with(base),
-                "External context import cannot be verified"
-            );
-            pending.insert(file);
+            let file =
+                name.strip_prefix("~/").map_or_else(|| base.join(name), |rest| home.join(rest));
+            let resolved = resolve_reader(&file, &mut 40)?;
+            for target in targets {
+                ensure!(
+                    !overlaps(&resolved, target) && !overlaps(&file, target),
+                    "Context import overlaps a sync target"
+                );
+            }
+            if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
+                ensure!(
+                    resolved.starts_with(home) || resolved.starts_with(base),
+                    "External context import cannot be verified"
+                );
+                pending.insert(file);
+            }
         }
     }
     Ok(())
