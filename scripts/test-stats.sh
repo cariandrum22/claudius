@@ -41,7 +41,7 @@ echo "Source files:      $SOURCE_FILES"
 echo "Source lines:      $SOURCE_LINES"
 echo "Test lines:        $TEST_LINES"
 # Calculate ratio (handle missing bc)
-if command -v bc &> /dev/null; then
+if command -v bc &>/dev/null; then
     RATIO=$(echo "scale=2; $TEST_LINES * 100 / $SOURCE_LINES" | bc)
     echo "Test/Source ratio: ${RATIO}%"
 else
@@ -56,7 +56,7 @@ echo "-------------"
 TEMP_FILE=$(mktemp)
 
 # First check if tests compile
-if CLAUDIUS_TEST_MOCK_OP=1 cargo test --no-run > /dev/null 2>&1; then
+if CLAUDIUS_TEST_MOCK_OP=1 cargo test --no-run >/dev/null 2>&1; then
     # Run tests and capture output
     if CLAUDIUS_TEST_MOCK_OP=1 cargo test -- --show-output 2>&1 | tee "$TEMP_FILE"; then
         echo ""

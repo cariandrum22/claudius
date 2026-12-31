@@ -10,10 +10,13 @@ use crate::app_config::{AppConfig, CodexSkillTargetMode, SecretManagerType};
 use crate::config::Settings;
 use crate::gemini_settings::{validate_gemini_settings, GeminiSettings};
 
-static YAML_FRONTMATTER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z")
-        .expect("frontmatter regex should compile")
-});
+pub(crate) fn frontmatter_captures(content: &str) -> Result<Option<regex::Captures<'_>>> {
+    static PATTERN: LazyLock<Result<regex::Regex, regex::Error>> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z"));
+
+    let pattern = PATTERN.as_ref().map_err(Clone::clone)?;
+    Ok(pattern.captures(content))
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 /// Severity assigned to a configuration diagnostic.
@@ -362,7 +365,7 @@ pub fn validate_claude_code_subagent_file<P: AsRef<Path>>(path: P) -> Result<Val
         format!("Failed to read Claude Code subagent file: {}", path_ref.display())
     })?;
 
-    let captures = YAML_FRONTMATTER_RE.captures(&content).ok_or_else(|| {
+    let captures = frontmatter_captures(&content)?.ok_or_else(|| {
         anyhow::anyhow!(
             "Claude Code subagent file must start with YAML frontmatter delimited by ---: {}",
             path_ref.display()
@@ -398,7 +401,7 @@ pub fn validate_gemini_agent_file<P: AsRef<Path>>(path: P) -> Result<ValidationR
     let content = fs::read_to_string(path_ref)
         .with_context(|| format!("Failed to read Gemini agent file: {}", path_ref.display()))?;
 
-    let captures = YAML_FRONTMATTER_RE.captures(&content).ok_or_else(|| {
+    let captures = frontmatter_captures(&content)?.ok_or_else(|| {
         anyhow::anyhow!(
             "Gemini agent file must start with YAML frontmatter delimited by ---: {}",
             path_ref.display()

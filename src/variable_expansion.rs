@@ -242,18 +242,13 @@ impl VariableGraph {
         let expanded = self
             .var_ref_regex
             .replace_all(value, |caps: &regex::Captures| {
-                let var_ref = caps
-                    .get(1)
-                    .expect("regex pattern guarantees capture group 1 exists for CLAUDIUS_SECRET_*")
-                    .as_str();
+                // Every match contains the one mandatory variable-name group.
+                let (matched, [var_ref]) = caps.extract();
 
                 // Try to resolve the reference
                 self.lookup_variable_value(var_ref, external_values).unwrap_or_else(|| {
                     unresolved_refs.push(var_ref.to_string());
-                    caps.get(0)
-                        .expect("regex match guarantees capture group 0 (full match) exists")
-                        .as_str()
-                        .to_string()
+                    matched.to_string()
                 })
             })
             .to_string();

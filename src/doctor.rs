@@ -8,13 +8,7 @@ use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use yaml_serde::{Mapping as YamlMapping, Value as YamlValue};
-
-static YAML_FRONTMATTER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z")
-        .expect("frontmatter regex should compile")
-});
 
 const CLAUDE_ONLY_SKILL_KEYS: &[&str] = &[
     "disable-model-invocation",
@@ -704,7 +698,7 @@ fn shared_legacy_skill_contains_claude_only_metadata(path: &Path) -> bool {
     let Ok(content) = fs::read_to_string(path) else {
         return false;
     };
-    let Some(captures) = YAML_FRONTMATTER_RE.captures(&content) else {
+    let Ok(Some(captures)) = crate::validation::frontmatter_captures(&content) else {
         return false;
     };
     let Some(frontmatter_text) = captures.get(1).map(|capture| capture.as_str()) else {

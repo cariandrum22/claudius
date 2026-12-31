@@ -19,6 +19,7 @@ result-*
 .direnv/
 .envrc
 .pre-commit-config.yaml
+.githooks/
 
 # Test artifacts
 *.profraw
@@ -41,16 +42,15 @@ target/llvm-cov/
 .mcp.json
 .claude/
 
-# Git hooks (not tracked)
-.githooks/
-.pre-commit-config.yaml
-
 # Documentation (keep only specific markdown files)
 *.md
 !README.md
 !CLAUDE.md
 !CHANGELOG.md
 !SECURITY.md
+!CONTRIBUTING.md
+!.github/pull_request_template.md
+!docs/runbooks/*.md
 !docs/*.md
 
 # Logs

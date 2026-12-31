@@ -17,25 +17,22 @@ single-char-binding-names-threshold = 3
 
 # Disallowed names for better clarity
 disallowed-names = [
-    "foo",
-    "bar",
-    "baz",
-    "tmp",
-    "temp",
-    "test",
-    "data",
-    "obj",
-    "object",
-    "mgr",
-    "manager",
-    "ref",
-    "ptr",
+  "foo",
+  "bar",
+  "baz",
+  "tmp",
+  "temp",
+  "test",
+  "data",
+  "obj",
+  "object",
+  "mgr",
+  "manager",
+  "ref",
+  "ptr",
 ]
 
-# Documentation requirements
-# Note: missing_docs is configured via cargo flags, not clippy.toml
-missing-docs-in-crate-items = true
-
-# Note: Many lints cannot be configured in clippy.toml and must be set via rustflags
-# or command-line arguments. See .cargo/config.toml or use:
-# cargo clippy -- -D warnings -D clippy::all -D clippy::pedantic -D clippy::nursery -D clippy::cargo
+# Tests may use assertions and unwrap successful fixture setup.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

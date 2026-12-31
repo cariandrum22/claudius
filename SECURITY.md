@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-| Version | Supported |
-| --- | --- |
-| Latest release | Yes |
-| `main` branch | Yes |
-| Older releases | No |
+| Version        | Supported |
+| -------------- | --------- |
+| Latest release | Yes       |
+| `main` branch  | Yes       |
+| Older releases | No        |
 
 ## Reporting a Vulnerability
 

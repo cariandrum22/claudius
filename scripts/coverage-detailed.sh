@@ -11,32 +11,32 @@ MIN_COVERAGE=80
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --format)
-            OUTPUT_FORMAT="$2"
-            shift 2
-            ;;
-        --no-open)
-            OPEN_REPORT=false
-            shift
-            ;;
-        --min-coverage)
-            MIN_COVERAGE="$2"
-            shift 2
-            ;;
-        --help)
-            echo "Usage: $0 [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --format FORMAT      Output format: html, lcov, json, cobertura, all (default: all)"
-            echo "  --no-open           Don't open HTML report in browser"
-            echo "  --min-coverage PCT  Minimum coverage percentage required (default: 80)"
-            echo "  --help              Show this help message"
-            exit 0
-            ;;
-        *)
-            echo "Unknown option: $1"
-            exit 1
-            ;;
+    --format)
+        OUTPUT_FORMAT="$2"
+        shift 2
+        ;;
+    --no-open)
+        OPEN_REPORT=false
+        shift
+        ;;
+    --min-coverage)
+        MIN_COVERAGE="$2"
+        shift 2
+        ;;
+    --help)
+        echo "Usage: $0 [OPTIONS]"
+        echo ""
+        echo "Options:"
+        echo "  --format FORMAT      Output format: html, lcov, json, cobertura, all (default: all)"
+        echo "  --no-open           Don't open HTML report in browser"
+        echo "  --min-coverage PCT  Minimum coverage percentage required (default: 80)"
+        echo "  --help              Show this help message"
+        exit 0
+        ;;
+    *)
+        echo "Unknown option: $1"
+        exit 1
+        ;;
     esac
 done
 
@@ -69,32 +69,32 @@ run_coverage() {
 
 # Generate reports based on requested format
 case $OUTPUT_FORMAT in
-    html)
-        CLAUDIUS_TEST_MOCK_OP=1 cargo llvm-cov --all-features --workspace --html
-        echo "✓ HTML report generated at: target/llvm-cov/html/index.html"
-        ;;
-    lcov)
-        run_coverage "LCOV" "lcov.info" "--lcov"
-        ;;
-    json)
-        run_coverage "JSON" "coverage.json" "--json"
-        ;;
-    cobertura)
-        run_coverage "Cobertura XML" "cobertura.xml" "--cobertura"
-        ;;
-    all)
-        # Generate all formats
-        CLAUDIUS_TEST_MOCK_OP=1 cargo llvm-cov --all-features --workspace --html
-        echo "✓ HTML report generated at: target/llvm-cov/html/index.html"
+html)
+    CLAUDIUS_TEST_MOCK_OP=1 cargo llvm-cov --all-features --workspace --html
+    echo "✓ HTML report generated at: target/llvm-cov/html/index.html"
+    ;;
+lcov)
+    run_coverage "LCOV" "lcov.info" "--lcov"
+    ;;
+json)
+    run_coverage "JSON" "coverage.json" "--json"
+    ;;
+cobertura)
+    run_coverage "Cobertura XML" "cobertura.xml" "--cobertura"
+    ;;
+all)
+    # Generate all formats
+    CLAUDIUS_TEST_MOCK_OP=1 cargo llvm-cov --all-features --workspace --html
+    echo "✓ HTML report generated at: target/llvm-cov/html/index.html"
 
-        run_coverage "LCOV" "lcov.info" "--lcov"
-        run_coverage "JSON" "coverage.json" "--json"
-        run_coverage "Cobertura XML" "cobertura.xml" "--cobertura"
-        ;;
-    *)
-        echo "Unknown format: $OUTPUT_FORMAT"
-        exit 1
-        ;;
+    run_coverage "LCOV" "lcov.info" "--lcov"
+    run_coverage "JSON" "coverage.json" "--json"
+    run_coverage "Cobertura XML" "cobertura.xml" "--cobertura"
+    ;;
+*)
+    echo "Unknown format: $OUTPUT_FORMAT"
+    exit 1
+    ;;
 esac
 
 # Generate summary and check coverage threshold
@@ -112,7 +112,7 @@ if [ -n "$COVERAGE_PCT" ]; then
     echo "Total coverage: $COVERAGE_PCT%"
 
     # Check if coverage meets minimum threshold
-    if (( $(echo "$COVERAGE_PCT >= $MIN_COVERAGE" | bc -l) )); then
+    if (($(echo "$COVERAGE_PCT >= $MIN_COVERAGE" | bc -l))); then
         echo "✓ Coverage meets minimum threshold ($MIN_COVERAGE%)"
     else
         echo "✗ Coverage is below minimum threshold ($MIN_COVERAGE%)"
@@ -122,11 +122,11 @@ fi
 
 # Open HTML report if requested and available
 if [ "$OPEN_REPORT" = true ] && [ -f "target/llvm-cov/html/index.html" ]; then
-    if command -v xdg-open &> /dev/null; then
+    if command -v xdg-open &>/dev/null; then
         echo ""
         echo "Opening HTML report in browser..."
         xdg-open target/llvm-cov/html/index.html
-    elif command -v open &> /dev/null; then
+    elif command -v open &>/dev/null; then
         echo ""
         echo "Opening HTML report in browser..."
         open target/llvm-cov/html/index.html

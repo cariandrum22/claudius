@@ -2,33 +2,38 @@ name: Repository Security Audit
 
 on:
   schedule:
-    - cron: '0 0 * * 1'  # Weekly on Monday at midnight UTC
+    - cron: "0 0 * * 1" # Weekly on Monday at midnight UTC
   workflow_dispatch:
   push:
     branches:
       - main
     paths:
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
-      - 'deny.toml'
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "deny.toml"
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   audit:
     name: Scheduled Security Audit
+    permissions:
+      contents: read
+      security-events: write
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -45,11 +50,11 @@ jobs:
 
       - name: Run cargo audit
         run: |
-          cargo audit --deny warnings || true
-          cargo audit --json > audit-results.json
+          cargo audit --deny warnings --json > audit-results.json
 
       - name: Upload audit results
-        uses: actions/upload-artifact@v7
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: audit-results
           path: audit-results.json
@@ -74,7 +79,7 @@ jobs:
       - name: Generate SARIF
         if: always()
         run: |
-          cargo audit --json | python3 -c "
+          python3 -c "
           import json
           import sys
 
@@ -110,10 +115,10 @@ jobs:
               sarif['runs'][0]['results'].append(result)
 
           json.dump(sarif, sys.stdout, indent=2)
-          " > cargo-audit.sarif
+          " < audit-results.json > cargo-audit.sarif
 
       - name: Upload SARIF results
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         if: always()
         with:
           sarif_file: cargo-audit.sarif
@@ -123,26 +128,29 @@ jobs:
   supply-chain:
     name: Supply Chain Security
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           format: spdx-json
           output-file: sbom.spdx.json
           upload-release-assets: false
 
       - name: Upload SBOM
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sbom
           path: sbom.spdx.json
           retention-days: 30
 
       - name: Scan SBOM for vulnerabilities
-        uses: anchore/scan-action@v7
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
         with:
           sbom: sbom.spdx.json
           fail-build: false
@@ -151,28 +159,31 @@ jobs:
   codeql:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
       security-events: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          languages: 'rust'
+          languages: "rust"
           queries: security-and-quality
 
       - name: Build
-        run: cargo build
+        run: cargo build --locked
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:rust"
 
@@ -182,12 +193,13 @@ jobs:
     if: failure()
     needs: [audit, supply-chain, codeql]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       issues: write
     steps:
       - name: Create issue for security failures
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const title = '🚨 Security Audit Failed';

@@ -4,11 +4,12 @@
 
 When op:// references are embedded in URLs, the parser cannot deterministically identify boundaries. For example:
 
-```
+```text
 https://gateway.ai.cloudflare.com/v1/op://Private/CLOUDFLARE AI Gateway/Account ID/op://Private/CLOUDFLARE AI Gateway/Gateway ID/anthropic
 ```
 
 Issues:
+
 1. Is `/anthropic` part of the op:// reference or the URL path?
 2. How do we know where one op:// reference ends and another begins?
 3. Spaces in vault/item names make parsing even more complex
@@ -16,6 +17,7 @@ Issues:
 ## Current Implementation Issues
 
 The current `extract_op_reference` function uses heuristics:
+
 - Check for spaces to end the reference
 - Look for lowercase-only path components
 - Count segments
@@ -37,12 +39,14 @@ ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/{{op://Private/CLOUDFLAR
 ```
 
 Advantages:
+
 - Clear, unambiguous boundaries
 - Works with any characters in vault/item names
 - Easy to parse with simple regex or state machine
 - Similar to existing template systems (Handlebars, Jinja)
 
 Implementation:
+
 ```rust
 // Match {{op://...}} patterns
 let pattern = regex::Regex::new(r"\{\{(op://[^}]+)\}\}").unwrap();
@@ -57,10 +61,12 @@ ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/op%3A%2F%2FPrivate%2FCLO
 ```
 
 Advantages:
+
 - Standard URL encoding
 - No ambiguity with URL paths
 
 Disadvantages:
+
 - Hard to read and write
 - Easy to make mistakes
 
@@ -68,7 +74,7 @@ Disadvantages:
 
 Define a strict format for op:// references:
 
-```
+```text
 op://<vault>/<item>/<field>
 op://<vault>/<item>/<section>/<field>
 ```
@@ -81,10 +87,12 @@ op://Private/CLOUDFLARE AI Gateway\/Production/Account ID
 ```
 
 Advantages:
+
 - Predictable structure
 - Can parse deterministically
 
 Disadvantages:
+
 - Requires users to escape special characters
 - Still ambiguous when embedded in URLs
 
@@ -102,11 +110,13 @@ ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/${OP_ACCOUNT_ID}/${OP_GA
 ```
 
 Advantages:
+
 - No parsing ambiguity
 - Leverages existing variable expansion
 - More maintainable
 
 Disadvantages:
+
 - Requires two-step definition
 - More verbose
 
