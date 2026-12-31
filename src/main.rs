@@ -37,7 +37,18 @@ fn main() -> Result<()> {
         cli.command.as_ref(),
         Some(cli::Commands::Config(cli::ConfigCommands::Validate(_)))
     );
-    let app_config = load_and_log_config(log_app_config_warnings)?;
+    let app_config = match load_and_log_config(log_app_config_warnings) {
+        Err(_)
+            if matches!(
+                cli.command,
+                Some(cli::Commands::Context(cli::ContextCommands::Sync(_)))
+            ) =>
+        {
+            eprintln!("Context sync failed: cannot load config.toml");
+            std::process::exit(2)
+        },
+        result => result?,
+    };
 
     if cli.list_commands {
         print_available_commands();

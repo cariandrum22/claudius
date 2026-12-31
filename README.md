@@ -557,7 +557,9 @@ rules = ["review", "testing"]
 ```
 
 List each rule once, without its extension. Names accept ASCII letters, digits,
-hyphens and underscores. Only listed public rules are included.
+hyphens and underscores. Only listed public rules are included. A linked public
+directory is supported. Mutable public files must stay under its resolved
+root and have only one hard link. Immutable Nix store rules are also supported.
 
 ```bash
 claudius context sync --global --agent all --dry-run
@@ -579,7 +581,8 @@ apply reports `changed=0` and preserves timestamps.
 | `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
 
 The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
-Gemini's user settings can select one supported name via `context.fileName`
+Gemini selects the first configured filename from system overrides, user
+settings and system defaults, in that order. Use one supported name via `context.fileName`
 (a string or single-element array). Antigravity also reads the Gemini file.
 With `all`, common rules go there once. An Antigravity sync reuses that file
 if already managed. Reconcile an existing standalone block before switching
@@ -591,7 +594,10 @@ Put Markdown files in `shared/` only for instructions intended for every agent,
 or use `claude-code/`, `codex/`, `antigravity/` or `opencode/` for one target.
 Shared rules follow public rules, then agent rules, each group sorted by filename.
 The same name restrictions apply. The CLI rejects `gemini/` private rules because
-the file is shared. Keep private sources available: if a previously managed
+the file is shared. Before adding Claude-only rules to the default Claude file,
+run `claudius context sync --global --agent opencode` and keep its native
+instruction file in place. Without it, OpenCode can read Claude instructions
+as a fallback. Keep private sources available: if a previously managed
 private rule disappears, sync stops. Review its marked entry locally before
 intentional removal. Private output requires mode 0600.
 

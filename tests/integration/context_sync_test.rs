@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use anyhow::{ensure, Result};
+    use anyhow::{ensure, Context, Result};
     use assert_cmd::Command;
     use predicates::prelude::*;
     use std::{
@@ -24,6 +24,8 @@ mod tests {
         let mut cmd = Command::cargo_bin("claudius").expect("binary");
         cmd.env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("GEMINI_CLI_SYSTEM_SETTINGS_PATH", home.join("system.json"))
+            .env("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", home.join("defaults.json"))
             .env_remove("CODEX_HOME")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -174,6 +176,133 @@ mod tests {
         fs::write(private.join("local.md"), "restricted sample")?;
         sync(home, "codex").assert().code(2);
         ensure!(!fs::read_to_string(target)?.contains("restricted sample"));
+        Ok(())
+    }
+
+    fn overlay(home: &Path, scope: &str) -> Result<std::path::PathBuf> {
+        let dir = home.join(".config/claudius/rules.private").join(scope);
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("first.md");
+        fs::write(&file, "scoped instruction")?;
+        Ok(file)
+    }
+
+    #[test]
+    fn mutable_public_links_cannot_publish_private_rules() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let root = home.join(".config/claudius");
+        let source = overlay(home, "codex")?;
+        let rules = root.join("rules");
+        let first = rules.join("first.md");
+        fs::remove_file(&first)?;
+        fs::hard_link(&source, &first)?;
+        sync(home, "claude").assert().code(2);
+        fs::remove_file(&first)?;
+        fs::write(&first, "# New")?;
+        fs::rename(&rules, home.join("public"))?;
+        symlink(source.parent().context("private directory")?, &rules)?;
+        fs::write(root.join("global_context.toml"), "rules=['first']")?;
+        sync(home, "claude").assert().code(2);
+        fs::remove_file(&rules)?;
+        symlink(home.join("public"), &rules)?;
+        sync(home, "claude").assert().success();
+        ensure!(fs::read_to_string(home.join(".claude/CLAUDE.md"))?.contains("# New"));
+        Ok(())
+    }
+
+    #[test]
+    fn routing_checks_selected_writes_against_other_readers() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        overlay(home, "antigravity")?;
+        for var in ["CODEX_HOME", "OPENCODE_CONFIG_DIR"] {
+            sync(home, "antigravity").env(var, home.join(".gemini/config")).assert().code(2);
+        }
+        ensure!(!home.join(".gemini").exists());
+        sync(home, "opencode")
+            .env("CODEX_HOME", home.join(".gemini"))
+            .assert()
+            .success();
+        sync(home, "codex")
+            .env("OPENCODE_CONFIG_DIR", home.join(".gemini"))
+            .assert()
+            .success();
+        Ok(())
+    }
+
+    #[test]
+    fn claude_private_requires_native_opencode_file() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        overlay(home, "claude-code")?;
+        sync(home, "claude").assert().code(2);
+        ensure!(!home.join(".claude").exists());
+        sync(home, "opencode").assert().success();
+        sync(home, "claude-code").assert().success();
+        ensure!(fs::read_to_string(home.join(".claude/CLAUDE.md"))?.contains("scoped instruction"));
+        Ok(())
+    }
+
+    #[test]
+    fn nested_targets_are_rejected_before_staging() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        sync(home, "all")
+            .env("CLAUDE_CONFIG_DIR", home.join(".codex/AGENTS.md"))
+            .assert()
+            .code(2);
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn effective_gemini_filename_uses_system_user_defaults_precedence() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let agents = r#"{"context":{"fileName":"AGENTS.md"}}"#;
+        let gemini = r#"{"context":{"fileName":["GEMINI.md"]}}"#;
+        fs::create_dir(home.join(".gemini"))?;
+        let file = home.join(".gemini/AGENTS.md");
+        fs::write(home.join("defaults.json"), agents)?;
+        sync(home, "gemini").assert().success();
+        ensure!(file.is_file());
+        fs::remove_file(&file)?;
+        fs::write(home.join(".gemini/settings.json"), gemini)?;
+        sync(home, "gemini").assert().success();
+        fs::remove_file(home.join(".gemini/GEMINI.md"))?;
+        fs::write(home.join("system.json"), agents)?;
+        sync(home, "gemini").assert().success();
+        ensure!(file.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_discovery_checks_unmanaged_headings_and_accepts_empty_blocks() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        fs::create_dir_all(home.join(".gemini/config"))?;
+        let file = home.join(".gemini/GEMINI.md");
+        fs::write(&file, "# First")?;
+        sync(home, "antigravity").assert().code(2);
+        let code = "#!/bin/sh\n#include <stdio.h>\n####### example";
+        fs::write(&file, code)?;
+        fs::write(home.join(".config/claudius/rules/first.md"), code)?;
+        sync(home, "gemini").assert().success();
+        fs::write(
+            home.join(".gemini/config/AGENTS.md"),
+            "<!-- claudius:managed:start -->\n\n<!-- claudius:managed:end -->",
+        )?;
+        sync(home, "all").assert().success();
+        sync(home, "all").arg("--check").assert().success();
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_application_config_is_not_drift() -> Result<()> {
+        let dir = setup()?;
+        fs::write(dir.path().join(".config/claudius/config.toml"), "broken = [")?;
+        sync(dir.path(), "all").arg("--check").assert().code(2);
         Ok(())
     }
 }

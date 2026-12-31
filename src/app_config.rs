@@ -128,7 +128,7 @@ impl AppConfig {
     pub fn load() -> Result<Option<Self>> {
         let config_path = Self::config_path()?;
 
-        if !config_path.exists() {
+        if !config_path.try_exists()? {
             return Ok(None);
         }
 

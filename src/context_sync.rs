@@ -39,7 +39,9 @@ fn public_rules(root: &Path) -> Result<String> {
     ensure!(!manifest.rules.is_empty(), "Empty global rule list");
     let mut seen = BTreeSet::new();
     let mut rules = Vec::new();
-    let public = root.canonicalize()?.join("rules");
+    let public = root.join("rules").canonicalize()?;
+    let private = root.canonicalize()?.join("rules.private");
+    ensure!(!public.starts_with(&private), "Public directory resolves into private rules");
     for name in manifest.rules {
         ensure!(
             !name.is_empty()
@@ -54,8 +56,10 @@ fn public_rules(root: &Path) -> Result<String> {
             .canonicalize()
             .with_context(|| format!("Cannot resolve public rule {name}"))?;
         ensure!(
-            path.starts_with(&public) || path.starts_with("/nix/store"),
-            "Public rule resolves outside the rules directory or Nix store"
+            !path.starts_with(&private)
+                && (path.starts_with("/nix/store")
+                    || (path.starts_with(&public) && fs::metadata(&path)?.nlink() == 1)),
+            "Unsafe public rule path or hard link"
         );
         rules.push(read_rule(&path).with_context(|| format!("Cannot load public rule {name}"))?);
     }
@@ -99,24 +103,30 @@ fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
 
 fn gemini_file(home: &Path) -> Result<PathBuf> {
     let dir = home.join(".gemini");
-    let settings = dir.join("settings.json");
-    let value: serde_json::Value = if settings.try_exists()? {
-        serde_json::from_slice(&fs::read(settings)?).context("Invalid Gemini settings")?
-    } else {
-        serde_json::Value::Null
-    };
-    let name = match value.pointer("/context/fileName") {
-        Some(serde_json::Value::Array(names)) if names.len() == 1 => {
-            names.first().and_then(serde_json::Value::as_str)
-        },
-        Some(name) => name.as_str(),
-        None => Some("GEMINI.md"),
-    };
-    match name {
-        Some("AGENTS.md") => Ok(dir.join("AGENTS.md")),
-        Some("GEMINI.md") => Ok(dir.join("GEMINI.md")),
-        _ => bail!("Expected a single supported Gemini context filename"),
+    for settings in [
+        agent_paths::gemini_cli_system_settings_path(),
+        dir.join("settings.json"),
+        agent_paths::gemini_cli_system_defaults_path(),
+    ] {
+        if !settings.try_exists()? {
+            continue;
+        }
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(settings)?).context("Invalid Gemini settings")?;
+        let Some(setting) = value.pointer("/context/fileName") else { continue };
+        let name = match setting {
+            serde_json::Value::Array(names) if names.len() == 1 => {
+                names.first().and_then(serde_json::Value::as_str)
+            },
+            single => single.as_str(),
+        };
+        return match name {
+            Some("AGENTS.md") => Ok(dir.join("AGENTS.md")),
+            Some("GEMINI.md") => Ok(dir.join("GEMINI.md")),
+            _ => bail!("Expected a single supported Gemini context filename"),
+        };
     }
+    Ok(dir.join("GEMINI.md"))
 }
 
 struct Target {
@@ -129,27 +139,14 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
     let mut result = Vec::new();
     let selected = if requested == "claude" { "claude-code" } else { requested };
     let wants = |agent| selected == "all" || selected == agent;
-    let opencode = agent_paths::opencode_config_dir(home);
-    for (agent, variable, default, file) in [
-        ("claude-code", "CLAUDE_CONFIG_DIR", ".claude", "CLAUDE.md"),
-        ("codex", "CODEX_HOME", ".codex", "AGENTS.md"),
-    ] {
-        let dir = std::env::var_os(variable)
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| home.join(default), PathBuf::from);
-        if agent == "codex" && (wants("codex") || wants("opencode")) {
-            ensure!(dir != opencode, "Codex and OpenCode share a target directory");
-            for location in [&dir, &opencode] {
-                ensure!(
-                    location != &home.join(".gemini")
-                        && location != &agent_paths::antigravity_shared_config_dir(home),
-                    "Agent target overlaps Gemini or Antigravity"
-                );
-            }
-        }
-        if wants(agent) {
-            result.push(Target { agent, path: dir.join(file), common: true });
-        }
+    let opencode = agent_paths::opencode_config_dir(home).join("AGENTS.md");
+    let codex = agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md");
+    if wants("claude-code") {
+        let path = agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md");
+        result.push(Target { agent: "claude-code", path, common: true });
+    }
+    if wants("codex") {
+        result.push(Target { agent: "codex", path: codex.clone(), common: true });
     }
     if wants("gemini") || wants("antigravity") {
         let path = gemini_file(home)?;
@@ -164,15 +161,44 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
         if shared {
             check_dedicated(&dedicated, common)?;
             result.push(Target { agent: "gemini", path, common: true });
+        } else {
+            check_dedicated(&path, common)?;
         }
         if wants("antigravity") {
             result.push(Target { agent: "antigravity", path: dedicated, common: !shared });
         }
     }
     if wants("opencode") {
-        result.push(Target { agent: "opencode", path: opencode.join("AGENTS.md"), common: true });
+        result.push(Target { agent: "opencode", path: opencode.clone(), common: true });
+    }
+    for target in &result {
+        check_readers(home, target, &codex, &opencode)?;
     }
     Ok(result)
+}
+
+fn agent_dir(home: &Path, key: &str, default: &str) -> PathBuf {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home.join(default), PathBuf::from)
+}
+
+// Check every selected destination against all potential readers, including
+// agents outside this invocation. Unrelated overlaps do not affect the write.
+fn check_readers(home: &Path, target: &Target, codex: &Path, opencode: &Path) -> Result<()> {
+    let gemini = home.join(".gemini/AGENTS.md");
+    let dedicated = agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md");
+    for (reader, file) in [
+        ("codex", codex),
+        ("opencode", opencode),
+        ("gemini", gemini.as_path()),
+        ("antigravity", dedicated.as_path()),
+    ] {
+        if reader != target.agent {
+            ensure!(file != target.path, "Instruction path overlaps {reader}");
+        }
+    }
+    Ok(())
 }
 
 #[derive(PartialEq, Eq)]
@@ -221,6 +247,12 @@ fn bounds(bytes: &[u8]) -> Result<Option<(usize, usize)>> {
     Ok(start.zip(end))
 }
 
+fn is_heading(line: &str) -> bool {
+    let rest = line.trim_start_matches('#');
+    (1..=6).contains(&line.len().saturating_sub(rest.len()))
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
 fn check_headings(old: &[u8], body: &str) -> Result<()> {
     let existing = String::from_utf8_lossy(old);
     let headings: BTreeSet<_> = existing.lines().map(str::trim).collect();
@@ -228,7 +260,7 @@ fn check_headings(old: &[u8], body: &str) -> Result<()> {
         !body
             .lines()
             .map(str::trim)
-            .any(|line| line.starts_with('#') && headings.contains(line)),
+            .any(|line| is_heading(line) && headings.contains(line)),
         "Duplicate unmanaged heading; reconcile manually before initial sync"
     );
     Ok(())
@@ -242,8 +274,12 @@ fn check_dedicated(path: &Path, common: &str) -> Result<()> {
         ensure!(
             std::str::from_utf8(managed)?
                 .lines()
-                .nth(1)
-                .is_some_and(|line| line.starts_with("<!-- claudius:private:antigravity/")),
+                .skip(1)
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .is_some_and(
+                    |line| line == END || line.starts_with("<!-- claudius:private:antigravity/")
+                ),
             "Reconcile standalone Antigravity rules before sharing Gemini context"
         );
     } else {
@@ -282,11 +318,18 @@ struct Change {
     next: Snapshot,
 }
 
-fn plan(root: &Path, target: Target, common: &str) -> Result<Option<Change>> {
+fn plan(home: &Path, root: &Path, target: Target, common: &str) -> Result<Option<Change>> {
     let old = snapshot(&target.path)?;
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
+    if target.path == home.join(".claude/CLAUDE.md") && !private.is_empty() {
+        let native = agent_paths::opencode_config_dir(home).join("AGENTS.md");
+        ensure!(
+            snapshot(&native)?.is_some(),
+            "Create native OpenCode instructions before syncing Claude private rules"
+        );
+    }
     if target.agent == "gemini" {
         ensure!(
             private.is_empty(),
@@ -385,13 +428,19 @@ pub fn sync(args: &SyncContextArgs) -> Result<Vec<&'static str>> {
     let root = Config::get_config_dir()?;
     ensure!(root.is_absolute(), "Expected absolute configuration directory");
     let common = public_rules(&root)?;
-    let mut paths = BTreeSet::new();
+    let mut paths: Vec<PathBuf> = Vec::new();
     let mut changes = Vec::new();
     for target in targets(home.home_dir(), &args.agent, &common)? {
-        ensure!(paths.insert(target.path.clone()), "Multiple agents resolve to the same target");
+        ensure!(
+            !paths
+                .iter()
+                .any(|path| target.path.starts_with(path) || path.starts_with(&target.path)),
+            "Overlapping instruction targets"
+        );
+        paths.push(target.path.clone());
         let agent = target.agent;
-        if let Some(change) =
-            plan(&root, target, &common).with_context(|| format!("Cannot synchronize {agent}"))?
+        if let Some(change) = plan(home.home_dir(), &root, target, &common)
+            .with_context(|| format!("Cannot synchronize {agent}"))?
         {
             changes.push(change);
         }
@@ -430,7 +479,7 @@ mod tests {
         let mut changes = Vec::new();
         for path in [first.clone(), root.join("new"), last.clone()] {
             let target = Target { path, agent: "codex", common: true };
-            changes.push(plan(&root, target, "# Rule")?.context("Expected a change")?);
+            changes.push(plan(&root, &root, target, "# Rule")?.context("Expected a change")?);
         }
         fs::write(&last, "concurrent edit")?;
         ensure!(apply(&changes, false).is_err());
