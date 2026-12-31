@@ -1,0 +1,179 @@
+#[cfg(test)]
+mod tests {
+    use anyhow::{ensure, Result};
+    use assert_cmd::Command;
+    use predicates::prelude::*;
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+        path::Path,
+    };
+    use tempfile::TempDir;
+
+    fn setup() -> Result<TempDir> {
+        let home = TempDir::new_in(std::env::temp_dir().canonicalize()?)?;
+        let root = home.path().join(".config/claudius");
+        fs::create_dir_all(root.join("rules"))?;
+        fs::write(root.join("global_context.toml"), "rules = ['second', 'first']\n")?;
+        fs::write(root.join("rules/first.md"), "# First\n")?;
+        fs::write(root.join("rules/second.md"), "# Second\n")?;
+        Ok(home)
+    }
+
+    fn sync(home: &Path, agent: &str) -> Command {
+        let mut cmd = Command::cargo_bin("claudius").expect("binary");
+        cmd.env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env_remove("CODEX_HOME")
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .args(["context", "sync", "--global", "--agent", agent]);
+        cmd
+    }
+
+    #[test]
+    fn reject_cross_scope_paths() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let root = home.join(".config/claudius");
+        let private = root.join("rules.private/codex");
+        fs::create_dir_all(&private)?;
+        let source = private.join("local.md");
+        fs::write(&source, "restricted sample")?;
+        sync(home, "codex").env("CODEX_HOME", home.join(".gemini")).assert().code(2);
+        fs::remove_file(root.join("rules/first.md"))?;
+        symlink(source, root.join("rules/first.md"))?;
+        sync(home, "claude-code").assert().code(2);
+        ensure!(!home.join(".claude").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn sync_preserves_bytes_and_is_read_only_when_clean() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let file = home.join(".codex/AGENTS.md");
+        fs::create_dir(home.join(".codex"))?;
+        let before = b"\xfflocal\r\n<!-- claudius:managed:start -->\r\nstale\r\n<!-- claudius:managed:end -->\r\nprivate tail";
+        fs::write(&file, before)?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+        sync(home, "all").arg("--check").assert().code(1);
+        sync(home, "all").arg("--dry-run").assert().success();
+        ensure!(!home.join(".claude").exists());
+        ensure!(fs::read(&file)? == before);
+        sync(home, "all").arg("--backup").assert().success();
+        let after = fs::read(&file)?;
+        ensure!(
+            after.starts_with(b"\xfflocal\r\n<!-- claudius:managed:start -->\n# Second\n\n# First")
+        );
+        ensure!(after.ends_with(b"<!-- claudius:managed:end -->\r\nprivate tail"));
+        let meta = fs::metadata(&file)?;
+        ensure!(meta.permissions().mode() & 0o777 == 0o600);
+        for path in [".claude/CLAUDE.md", ".gemini/GEMINI.md", ".config/opencode/AGENTS.md"] {
+            ensure!(home.join(path).is_file());
+        }
+        let mut backups = fs::read_dir(home.join(".codex"))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p != &file);
+        let backup = backups.next().expect("backup");
+        ensure!(fs::read(&backup)? == before);
+        ensure!(fs::metadata(backup)?.permissions().mode() & 0o777 == 0o600);
+        sync(home, "all")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("changed=0"));
+        sync(home, "all").arg("--check").assert().success();
+        ensure!(fs::metadata(file)?.modified()? == meta.modified()?);
+        Ok(())
+    }
+
+    #[test]
+    fn private_rules_are_scoped_and_missing_inputs_are_not_pruned() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let root = home.join(".config/claudius/rules.private/codex");
+        fs::create_dir_all(&root)?;
+        let source = root.join("local.md");
+        fs::write(&source, "private sample")?;
+        let target = home.join(".codex/AGENTS.md");
+        sync(home, "all")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("private sample").not());
+        ensure!(fs::read_to_string(&target)?.contains("private sample"));
+        ensure!(!fs::read_to_string(home.join(".claude/CLAUDE.md"))?.contains("private sample"));
+        fs::remove_file(source)?;
+        sync(home, "all").assert().code(2);
+        ensure!(fs::read_to_string(target)?.contains("private sample"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsafe_last_target_prevents_any_write() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let file = home.join(".config/opencode/AGENTS.md");
+        fs::create_dir(home.join(".config/opencode"))?;
+        fs::write(&file, "<!-- claudius:managed:start -->\n")?;
+        sync(home, "all").assert().code(2);
+        fs::remove_file(&file)?;
+        symlink(home.join("absent"), &file)?;
+        sync(home, "all").assert().code(2);
+        ensure!(!home.join(".claude").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_discovery_avoids_duplicate_rules() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        fs::create_dir(home.join(".gemini"))?;
+        fs::write(home.join(".gemini/settings.json"), r#"{"context":{"fileName":["AGENTS.md"]}}"#)?;
+        let private = home.join(".config/claudius/rules.private");
+        for scope in ["shared", "antigravity"] {
+            fs::create_dir_all(private.join(scope))?;
+            fs::write(private.join(scope).join("local.md"), format!("{scope} sample"))?;
+        }
+        sync(home, "all").assert().success();
+        let shared = fs::read_to_string(home.join(".gemini/AGENTS.md"))?;
+        let scoped = fs::read_to_string(home.join(".gemini/config/AGENTS.md"))?;
+        ensure!(!home.join(".gemini/GEMINI.md").exists());
+        ensure!(shared.contains("shared sample") && !shared.contains("antigravity sample"));
+        ensure!(
+            scoped.contains("antigravity sample")
+                && !scoped.contains("# First")
+                && !scoped.contains("shared sample")
+        );
+        fs::create_dir(private.join("gemini"))?;
+        fs::write(private.join("gemini/local.md"), "restricted sample")?;
+        sync(home, "all")
+            .arg("--check")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("restricted sample").not());
+        Ok(())
+    }
+
+    #[test]
+    fn migration_rejects_duplicate_headings_and_broad_private_permissions() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let target = home.join(".codex/AGENTS.md");
+        fs::create_dir(home.join(".codex"))?;
+        fs::write(&target, "# First\nhandwritten")?;
+        sync(home, "codex").assert().code(2);
+        ensure!(fs::read_to_string(&target)? == "# First\nhandwritten");
+        fs::write(&target, "handwritten")?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+        sync(home, "codex").assert().success();
+        ensure!(fs::read_to_string(&target)?.starts_with("handwritten\n<!--"));
+        ensure!(fs::metadata(&target)?.permissions().mode() & 0o777 == 0o644);
+        let private = home.join(".config/claudius/rules.private/codex");
+        fs::create_dir_all(&private)?;
+        fs::write(private.join("local.md"), "restricted sample")?;
+        sync(home, "codex").assert().code(2);
+        ensure!(!fs::read_to_string(target)?.contains("restricted sample"));
+        Ok(())
+    }
+}

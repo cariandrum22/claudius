@@ -348,6 +348,8 @@ Examples:
 
 #[derive(Subcommand, Debug)]
 pub enum ContextCommands {
+    /// Synchronize managed global instructions from `global_context.toml`
+    Sync(SyncContextArgs),
     /// Append rules or templates into agent-specific context files
     #[command(
         name = "append",
@@ -645,6 +647,25 @@ pub struct SkillsMigrateArgs {
     /// Preview migration writes and removals without changing files
     #[arg(short, long)]
     pub dry_run: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SyncContextArgs {
+    /// Explicitly select global instructions
+    #[arg(long, required = true)]
+    pub global: bool,
+    /// Select one agent or all supported agents
+    #[arg(long, value_parser = ["all", "claude", "claude-code", "codex", "gemini", "antigravity", "opencode"])]
+    pub agent: String,
+    /// Report drift without writing (exit 1 on drift)
+    #[arg(long, conflicts_with_all = ["dry_run", "backup"])]
+    pub check: bool,
+    /// Preview changes without printing document contents
+    #[arg(long, conflicts_with = "backup")]
+    pub dry_run: bool,
+    /// Save protected copies of changed existing files before writing
+    #[arg(long)]
+    pub backup: bool,
 }
 
 #[derive(Args, Debug, Clone)]

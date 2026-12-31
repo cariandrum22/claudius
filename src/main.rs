@@ -131,6 +131,7 @@ fn dispatch_command(command: cli::Commands, app_config: Option<&AppConfig>) -> R
             cli::SkillsCommands::Render(args) => run_render_skills(&args, app_config),
         },
         cli::Commands::Context(subcommand) => match subcommand {
+            cli::ContextCommands::Sync(args) => run_context_sync(&args),
             cli::ContextCommands::Append(args) => run_append_context(
                 args.rule,
                 args.path,
@@ -1948,5 +1949,19 @@ fn run_install_context(
 
     println!("Successfully installed {} rule(s) to {}", copied_rules.len(), rules_dir.display());
 
+    Ok(())
+}
+
+fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
+    let report = claudius::context_sync::sync(args).unwrap_or_else(|err| {
+        eprintln!("Context sync failed: {err:#}");
+        std::process::exit(2)
+    });
+    let preview = args.check || args.dry_run;
+    for agent in &report {
+        println!("{agent}: {}", if preview { "pending" } else { "updated" });
+    }
+    println!("{}={}", if preview { "pending" } else { "changed" }, report.len());
+    anyhow::ensure!(!args.check || report.is_empty(), "Global context drift detected");
     Ok(())
 }

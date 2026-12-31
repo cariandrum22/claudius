@@ -545,6 +545,70 @@ claudius skills render --agent codex --output /tmp/codex-skills --prune
 ```
 
 
+### `claudius context sync`
+
+Manage an ordered set of global instructions independently of `config sync`.
+Create `$XDG_CONFIG_HOME/claudius/global_context.toml` (default
+`~/.config/claudius/global_context.toml`) and the corresponding UTF-8 files
+`rules/review.md` and `rules/testing.md`:
+
+```toml
+rules = ["review", "testing"]
+```
+
+List each rule once, without its extension. Names accept ASCII letters, digits,
+hyphens and underscores. Only listed public rules are included.
+
+```bash
+claudius context sync --global --agent all --dry-run
+claudius context sync --global --agent all --backup
+claudius context sync --global --agent all --check
+claudius context sync --global --agent codex
+```
+
+Both preview modes report pending targets without writing or printing rule text.
+`--check` returns 0 when current, 1 for drift and 2 for sync errors. An unchanged
+apply reports `changed=0` and preserves timestamps.
+
+| Agent | Default global file |
+| --- | --- |
+| `claude-code` (alias `claude`) | `~/.claude/CLAUDE.md` |
+| `codex` | `~/.codex/AGENTS.md` |
+| `gemini` | `~/.gemini/GEMINI.md` or `~/.gemini/AGENTS.md` |
+| `antigravity` | `~/.gemini/config/AGENTS.md` for standalone or dedicated rules |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
+
+The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
+Gemini's user settings can select one supported name via `context.fileName`
+(a string or single-element array). Antigravity also reads the Gemini file.
+With `all`, common rules go there once. An Antigravity sync reuses that file
+if already managed. Reconcile an existing standalone block before switching
+to shared discovery.
+
+**Private rules.** Keep `rules.private/` beside `rules/`, outside version control
+and build inputs. Use mode 0700 for private directories and 0600 for their files.
+Put Markdown files in `shared/` only for instructions intended for every agent,
+or use `claude-code/`, `codex/`, `antigravity/` or `opencode/` for one target.
+Shared rules follow public rules, then agent rules, each group sorted by filename.
+The same name restrictions apply. The CLI rejects `gemini/` private rules because
+the file is shared. Keep private sources available: if a previously managed
+private rule disappears, sync stops. Review its marked entry locally before
+intentional removal. Private output requires mode 0600.
+
+**First sync and recovery.** Without markers, sync appends a block and stops
+on matching Markdown headings. Reconcile duplicates manually. Subsequent runs
+replace only the block between the standalone lines
+`<!-- claudius:managed:start -->` and `<!-- claudius:managed:end -->`.
+Everything outside remains byte-for-byte intact. Malformed markers, linked
+targets and conflicting paths stop the operation. New files use mode 0600.
+Existing Unix permission bits are preserved.
+
+Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
+changed existing file. Sync prepares all replacements first, then renames
+each atomically. On a write failure it attempts to restore earlier files.
+This cannot recover automatically from a process crash. Stop concurrent
+writers and inspect the backups before restoring any file manually.
+
 ### `claudius context append`
 
 Append instructions or rules to the agent's context file (CLAUDE.md for Claude/Claude Code, GEMINI.md for Gemini, AGENTS.md for Codex, OpenCode, and Antigravity).
