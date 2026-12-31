@@ -621,6 +621,42 @@ mod tests {
     }
 
     #[test]
+    fn nested_claude_rules_report_the_import_origin_only() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        let rules = home.join("workspace/child/.claude/rules/nested");
+        fs::create_dir_all(&rules)?;
+        let file = rules.join("example.md");
+        fs::write(&file, "sensitive sample @~/.codex/AGENTS.md")?;
+        sync(home, "codex")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(file.display().to_string()))
+            .stderr(predicate::str::contains("sensitive sample").not());
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_private_target_cannot_be_a_nested_fallback() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "opencode")?;
+        let child = home.join("workspace/child");
+        fs::create_dir(&child)?;
+        let path = home.join(".config/opencode/AGENTS.md");
+        sync(home, "opencode").assert().success();
+        let original = fs::read(&path)?;
+        fs::create_dir_all(home.join(".codex"))?;
+        fs::write(home.join(".codex/config.toml"), "project_doc_fallback_filenames = ['TEAM.md']")?;
+        symlink(&path, child.join("TEAM.md"))?;
+        sync(home, "opencode").assert().code(2);
+        ensure!(fs::read(path)? == original);
+        Ok(())
+    }
+
+    #[test]
     fn nested_readers_cannot_import_an_external_private_target() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

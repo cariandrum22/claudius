@@ -524,6 +524,7 @@ const WORKSPACE_NAMES: [&str; 5] =
     ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"];
 
 fn descendant_readers(
+    policy: &DocPolicy,
     home: &Path,
     extra: &BTreeSet<PathBuf>,
     targets: &[Target],
@@ -531,6 +532,8 @@ fn descendant_readers(
     let mut dirs = vec![std::env::current_dir()?];
     let mut paths = BTreeSet::new();
     let mut names = WORKSPACE_NAMES.map(PathBuf::from).to_vec();
+    names.push(PathBuf::from(".claude/CLAUDE.md"));
+    names.extend(policy.fallback.iter().cloned());
     for file in extra {
         names.push(file.strip_prefix(home.join(".gemini"))?.to_owned());
     }
@@ -544,19 +547,27 @@ fn descendant_readers(
                 ensure!(paths.len() <= 512, "Too many workspace instructions");
             }
         }
+        let in_rules = dir.ancestors().any(|p| p.ends_with(".claude/rules"));
         for item in fs::read_dir(&dir)? {
             remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
             let entry = item?;
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 dirs.push(entry.path());
-            } else if kind.is_symlink() {
-                let resolved = resolve_reader(&entry.path(), &mut 40)?;
-                let unsafe_link = metadata(&resolved)?.map_or_else(
-                    || targets.iter().any(|t| overlaps(&resolved, &t.path)),
-                    |meta| meta.is_dir(),
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_symlink() {
+                let resolved = resolve_reader(&path, &mut 40)?;
+                ensure!(
+                    !targets.iter().any(|t| overlaps(&resolved, &t.path))
+                        && !metadata(&resolved)?.is_some_and(|meta| meta.is_dir()),
+                    "Cannot isolate linked workspace directory or target"
                 );
-                ensure!(!unsafe_link, "Cannot isolate linked workspace directory or target");
+            }
+            if in_rules && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md")) {
+                paths.insert(path);
+                ensure!(paths.len() <= 512, "Too many workspace instructions");
             }
         }
     }
@@ -564,6 +575,7 @@ fn descendant_readers(
 }
 
 fn workspace_files(
+    policy: &DocPolicy,
     home: &Path,
     root: &Path,
     targets: &[Target],
@@ -571,7 +583,7 @@ fn workspace_files(
     settings: &mut BTreeSet<PathBuf>,
 ) -> Result<BTreeSet<PathBuf>> {
     let mut paths = if metadata(&root.join("rules.private"))?.is_some() {
-        descendant_readers(home, extra, targets)?
+        descendant_readers(policy, home, extra, targets)?
     } else {
         BTreeSet::new()
     };
@@ -787,13 +799,14 @@ fn check_paths(
             check_dedicated(file, common)?;
         }
     }
-    let workspace = workspace_files(home, root, targets, &extra, &mut settings)?;
+    let codex = codex_paths(home, policy, &mut settings)?;
+    let workspace = workspace_files(policy, home, root, targets, &extra, &mut settings)?;
     let mut imports = BTreeSet::new();
     let mut protected = BTreeSet::from([root.join("rules.private")]);
     let mut foreign = protected.clone();
     for (reader, file) in global_readers(home)
         .into_iter()
-        .chain(codex_paths(home, policy, &mut settings)?)
+        .chain(codex)
         .chain(claude_rules(home, &mut settings)?)
         .chain([("workspace", agent_paths::claude_code_managed_dir().join("CLAUDE.md"))])
         .chain(workspace.into_iter().map(|p| ("workspace", p)))
@@ -860,7 +873,8 @@ fn check_imports(
             let body = String::from_utf8_lossy(&bytes);
             for origin in [&path, &resolved] {
                 let base = origin.parent().context("Invalid import origin")?;
-                collect_imports(&body, base, home, targets, &mut pending)?;
+                collect_imports(&body, base, home, targets, &mut pending)
+                    .with_context(|| format!("Checking imports in {}", origin.display()))?;
             }
         }
     }

@@ -611,7 +611,8 @@ Run sync from a workspace outside the destination directories and their
 ancestors. Sync refuses shared and scoped private output below the working directory
 because descendant instruction files can refer to the same path.
 When `rules.private/` exists, sync scans the working tree, including hidden
-directories, for standard instruction files and configured Gemini filenames.
+directories, for standard instruction files, nested Claude rules, configured
+Gemini filenames and Codex fallback filenames.
 It checks links and indirect imports before writing. Directory symlinks,
 unreadable directories, or more than one million directory entries and filename
 probes combined stop the scan. Run from a smaller trusted workspace if needed.
