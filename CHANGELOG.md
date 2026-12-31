@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cover Antigravity sources
 
 ### Changed
-- Building from source now requires Rust 1.101.0 or newer. Cargo dependencies
-  and Nix flake inputs have been updated.
+- Building from source now requires Rust 1.101.0 or newer.
+- Since v0.3.0, `serde_json` moved from 1.0.151 to 1.0.158 and the Nix
+  `nixpkgs` input moved from `624af665` to `0a961f2b`. See
+  [#189](https://github.com/cariandrum22/claudius/pull/189) for the toolchain
+  and dependency refresh.
 
 ### Deprecated
 - `--agent gemini`: Google retired Gemini CLI for consumer accounts on 2026-06-18 in favor of
