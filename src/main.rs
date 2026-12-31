@@ -1963,6 +1963,7 @@ fn run_install_context(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
     let report = claudius::context_sync::sync(args).unwrap_or_else(|err| {
         eprintln!("Context sync failed: {err:#}");
@@ -1978,4 +1979,9 @@ fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
     println!("{}={}", if preview { "pending" } else { "changed" }, report.agents.len());
     anyhow::ensure!(!args.check || report.agents.is_empty(), "Global context drift detected");
     Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_context_sync(_args: &cli::SyncContextArgs) -> Result<()> {
+    anyhow::bail!("Global context sync is supported only on Linux and macOS")
 }

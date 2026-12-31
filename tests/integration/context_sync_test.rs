@@ -279,6 +279,33 @@ mod tests {
     }
 
     #[test]
+    fn codex_model_instructions_and_opencode_profiles_are_checked() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let profile = home.join("custom");
+        overlay(home, "claude-code")?;
+        sync(home, "opencode").env("OPENCODE_CONFIG_DIR", &profile).assert().success();
+        sync(home, "claude").env("OPENCODE_CONFIG_DIR", &profile).assert().code(2);
+        sync(home, "opencode").assert().success();
+        sync(home, "claude")
+            .env("OPENCODE_CONFIG_DIR", &profile)
+            .arg("--check")
+            .assert()
+            .code(1);
+        fs::create_dir(home.join(".codex"))?;
+        let config = home.join(".codex/config.toml");
+        for body in [
+            "model_instructions_file = '~/.claude/CLAUDE.md'",
+            "[profiles.local]\nmodel_instructions_file = '../.claude/CLAUDE.md'",
+        ] {
+            fs::write(&config, body)?;
+            sync(home, "claude").assert().code(2);
+            ensure!(!home.join(".claude").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn claude_private_requires_native_opencode_file() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

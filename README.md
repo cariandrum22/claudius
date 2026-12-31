@@ -603,7 +603,8 @@ Shared rules follow public rules, then agent rules, each group sorted by filenam
 The same name restrictions apply. The CLI rejects `gemini/` private rules because
 the file is shared. Before adding Claude-only rules to the default Claude file,
 run `claudius context sync --global --agent opencode` and keep its native
-instruction file in place. Without it, OpenCode can read Claude instructions
+instruction file in place for both the active profile and the default XDG
+location. Without it, OpenCode can read Claude instructions
 as a fallback. Sync checks local OpenCode instruction paths from global and
 workspace settings. Wildcards and dynamic instruction expressions cannot
 be bounded reliably and stop cross-agent sync. Keep private sources available: if a previously managed

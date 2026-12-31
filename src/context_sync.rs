@@ -420,6 +420,80 @@ fn workspace_files(home: &Path, extra: &BTreeSet<PathBuf>) -> Result<BTreeSet<Pa
     Ok(paths)
 }
 
+fn default_opencode(home: &Path) -> PathBuf {
+    agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode/AGENTS.md")
+}
+
+fn codex_paths(
+    home: &Path,
+    settings: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<(&'static str, PathBuf)>> {
+    let mut files = BTreeSet::from([
+        home.join(".codex/config.toml"),
+        agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
+        PathBuf::from("/etc/codex/config.toml"),
+        agent_paths::codex_managed_config_path(),
+        agent_paths::codex_requirements_path(),
+    ]);
+    let cwd = std::env::current_dir()?;
+    for parent in cwd.ancestors() {
+        files.insert(parent.join(".codex/config.toml"));
+        if parent == home {
+            break;
+        }
+    }
+    let mut readers = vec![
+        ("codex", home.join(".codex/AGENTS.md")),
+        ("codex", home.join(".codex/AGENTS.override.md")),
+        ("opencode", default_opencode(home)),
+    ];
+    for file in files {
+        settings.insert(file.clone());
+        if metadata(&file)?.is_none() {
+            continue;
+        }
+        read_codex_layer(&file, home, &cwd, &mut readers)?;
+    }
+    Ok(readers)
+}
+
+fn read_codex_layer(
+    file: &Path,
+    home: &Path,
+    cwd: &Path,
+    readers: &mut Vec<(&'static str, PathBuf)>,
+) -> Result<()> {
+    let mut contents = String::new();
+    open_regular(&file.canonicalize()?)?.read_to_string(&mut contents)?;
+    let value: toml::Table =
+        toml::from_str(&contents).map_err(|_| anyhow::anyhow!("Invalid Codex configuration"))?;
+    let base = file.parent().context("Missing Codex configuration directory")?;
+    for table in std::iter::once(&value).chain(
+        value
+            .get("profiles")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|profiles| profiles.values().filter_map(toml::Value::as_table)),
+    ) {
+        for key in ["model_instructions_file", "experimental_instructions_file"] {
+            if let Some(setting) = table.get(key) {
+                let name = setting.as_str().context("Invalid Codex instruction filename")?;
+                ensure!(
+                    !name.is_empty() && !name.contains('$'),
+                    "Unsupported Codex instruction filename"
+                );
+                if let Some(rest) = name.strip_prefix("~/") {
+                    readers.push(("codex", home.join(rest)));
+                } else {
+                    readers.push(("codex", base.join(name)));
+                    readers.push(("codex", cwd.join(name)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_paths(
     home: &Path,
     root: &Path,
@@ -454,7 +528,10 @@ fn check_paths(
         ("claude-code", agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md")),
         ("claude-code", home.join(".claude/CLAUDE.md")),
     ];
-    for (reader, file) in readers.into_iter().chain(extra.into_iter().map(|path| ("gemini", path)))
+    for (reader, file) in readers
+        .into_iter()
+        .chain(codex_paths(home, &mut settings)?)
+        .chain(extra.into_iter().map(|path| ("gemini", path)))
     {
         let resolved = resolve_reader(&file, &mut 40)?;
         if matches!(reader, "claude-code" | "gemini" | "antigravity") {
@@ -843,11 +920,13 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
         && overlaps(&target.path, &resolve_reader(&home.join(".claude/CLAUDE.md"), &mut 40)?)
         && !private.is_empty()
     {
-        let native = home_path(home, agent_paths::opencode_config_dir(home).join("AGENTS.md"));
-        ensure!(
-            snapshot(&native)?.is_some(),
-            "Create native OpenCode instructions before syncing Claude private rules"
-        );
+        for native in BTreeSet::from([
+            agent_paths::opencode_config_dir(home).join("AGENTS.md"),
+            default_opencode(home),
+        ]) {
+            ensure!(snapshot(&home_path(home,native))?.is_some_and(|s|!s.bytes.iter().all(u8::is_ascii_whitespace)),
+              "Create native OpenCode instructions for both active and default profiles before syncing Claude private rules");
+        }
     }
     if target.agent == "gemini" {
         ensure!(
