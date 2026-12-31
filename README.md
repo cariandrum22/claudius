@@ -635,7 +635,7 @@ Existing Unix permission bits are preserved. Sync refuses replacements that
 would change ownership or drop extended attributes or access control lists.
 On SELinux systems the staged file must have the same label as the original.
 Keep private directories free of symlinks. Discovery checks also reject
-ambiguous paths that differ only in ASCII letter case. Sync checks local
+paths that differ only in Unicode normalization or case. Sync checks local
 `@` imports in existing and proposed instructions recursively. It treats
 possible references conservatively, including examples in Markdown. Dynamic
 references, imports of sync targets and unverifiable external imports stop

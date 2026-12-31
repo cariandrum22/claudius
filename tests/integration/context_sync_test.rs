@@ -951,6 +951,23 @@ mod tests {
     }
 
     #[test]
+    fn missing_unicode_directory_aliases_are_rejected() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "opencode")?;
+        let first = home.join("test-\u{e9}");
+        let second = home.join("test-e\u{301}");
+        sync(home, "opencode")
+            .env("CODEX_HOME", &first)
+            .env("OPENCODE_CONFIG_DIR", &second)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("overlaps codex"));
+        ensure!(!first.exists() && !second.exists());
+        Ok(())
+    }
+
+    #[test]
     fn allow_linked_home_but_reject_case_aliases() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

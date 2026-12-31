@@ -245,13 +245,25 @@ fn resolve_reader(path: &Path, budget: &mut usize) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+// Compare before creating either directory. An inode comparison alone
+// cannot detect normalized aliases of missing components on APFS.
+fn same_component(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    if left.is_ascii() && right.is_ascii() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    match (left.to_str(), right.to_str()) {
+        (Some(a), Some(b)) => caseless::canonical_caseless_match_str(a, b),
+        _ => left.eq_ignore_ascii_case(right),
+    }
+}
+
 fn overlaps(a: &Path, b: &Path) -> bool {
     // Fail closed on case aliases even for missing paths. Existing aliases
     // can also have distinct spellings on a normalizing filesystem.
     let prefix = |x: &Path, y: &Path| {
         x.components()
             .zip(y.components())
-            .all(|(l, r)| l.as_os_str().eq_ignore_ascii_case(r.as_os_str()))
+            .all(|(l, r)| same_component(l.as_os_str(), r.as_os_str()))
     };
     if prefix(a, b) {
         return true;
@@ -307,7 +319,7 @@ fn check_descendants(name: &str, targets: &[Target]) -> Result<()> {
         if overlaps(&cwd, &target.path) {
             let filename = Path::new(name).file_name().context("Missing context filename")?;
             ensure!(
-                !target.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(filename)),
+                !target.path.file_name().is_some_and(|n| same_component(n, filename)),
                 "Sync target is a possible Gemini workspace descendant"
             );
         }
@@ -425,18 +437,23 @@ fn opencode_substitutions<'a>(
     Ok(())
 }
 
+// json-strip-comments 3.1.3 replaces commas before closing brackets
+// and braces, including when a comment follows the comma. Keep parser
+// diagnostics private because configuration strings can contain credentials.
+fn parse_opencode_jsonc(mut json: String) -> Result<serde_json::Value> {
+    json_strip_comments::strip_comments_in_place(&mut json)
+        .map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
+    serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))
+}
+
 fn check_instructions(
     home: &Path,
     base: &Path,
-    mut json: String,
+    json: String,
     targets: &[PathBuf],
     imports: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    // This parser strips both comments and trailing commas in JSONC.
-    json_strip_comments::strip_comments_in_place(&mut json)
-        .map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("Invalid OpenCode settings"))?;
+    let value = parse_opencode_jsonc(json)?;
     let mut names = Vec::new();
     opencode_substitutions(&value, &mut names)?;
     if let Some(list) = value.get("instructions") {
@@ -1552,6 +1569,24 @@ mod tests {
             }
         }
         ensure!(fs::read(path)? == b"unchanged");
+        Ok(())
+    }
+
+    #[test]
+    fn opencode_trailing_commas_and_sanitized_errors() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let mut imports = BTreeSet::new();
+        check_instructions(home, home, r#"{"instructions":[],}"#.to_owned(), &[], &mut imports)?;
+        let error = check_instructions(
+            home,
+            home,
+            r#"{"instructions": [invalid-secret]}"#.to_owned(),
+            &[],
+            &mut imports,
+        )
+        .expect_err("malformed JSONC");
+        ensure!(!format!("{error:#}").contains("invalid-secret"));
         Ok(())
     }
 
