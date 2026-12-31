@@ -621,6 +621,50 @@ mod tests {
     }
 
     #[test]
+    fn nested_agent_settings_select_additional_readers() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        let child = home.join("workspace/child");
+        fs::create_dir_all(child.join(".gemini"))?;
+        fs::create_dir_all(child.join(".codex"))?;
+        fs::create_dir_all(child.join(".opencode"))?;
+        fs::write(child.join("TEAM.md"), "@~/.codex/AGENTS.md")?;
+        for (name, body) in [
+            (".gemini/settings.json", r#"{"context":{"fileName":"TEAM.md"}}"#),
+            ("opencode.json", r#"{"instructions":["TEAM.md"]}"#),
+            (".opencode/opencode.jsonc", r#"{"instructions":["TEAM.md"]}"#),
+            (".codex/config.toml", "project_doc_fallback_filenames = ['TEAM.md']"),
+        ] {
+            let file = child.join(name);
+            fs::write(&file, body)?;
+            sync(home, "codex").arg("--dry-run").assert().code(2);
+            fs::remove_file(file)?;
+        }
+        sync(home, "codex").assert().success();
+        Ok(())
+    }
+
+    #[test]
+    fn named_codex_profiles_restrict_imports_and_budget() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "opencode")?;
+        let custom = home.join("custom");
+        fs::create_dir(&custom)?;
+        let profile = custom.join("deep-review.config.toml");
+        fs::write(&profile, "model_instructions_file = '~/.config/opencode/AGENTS.md'")?;
+        sync(home, "opencode").env("CODEX_HOME", &custom).assert().code(2);
+        fs::write(&profile, "project_doc_max_bytes = 16")?;
+        sync(home, "codex").env("CODEX_HOME", &custom).assert().code(2);
+        fs::write(&profile, "project_doc_max_bytes = 65536")?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "x".repeat(32768))?;
+        sync(home, "codex").env("CODEX_HOME", &custom).assert().code(2);
+        ensure!(!custom.join("AGENTS.md").exists());
+        Ok(())
+    }
+
+    #[test]
     fn nested_claude_rules_report_the_import_origin_only() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();

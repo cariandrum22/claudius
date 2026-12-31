@@ -477,6 +477,9 @@ fn check_instructions(
             paths.push(home.join(rest));
         } else {
             paths.push(base.join(name));
+            if base.starts_with(&cwd) {
+                paths.extend(base.ancestors().take_while(|p| *p != cwd).map(|dir| dir.join(name)));
+            }
             paths.extend(cwd.ancestors().map(|dir| dir.join(name)));
         }
         for path in paths {
@@ -523,33 +526,32 @@ fn check_opencode(
 const WORKSPACE_NAMES: [&str; 5] =
     ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"];
 
-fn descendant_readers(
-    policy: &DocPolicy,
-    home: &Path,
-    extra: &BTreeSet<PathBuf>,
-    targets: &[Target],
-) -> Result<BTreeSet<PathBuf>> {
-    let mut dirs = vec![std::env::current_dir()?];
-    let mut paths = BTreeSet::new();
-    let mut names = WORKSPACE_NAMES.map(PathBuf::from).to_vec();
-    names.push(PathBuf::from(".claude/CLAUDE.md"));
-    names.extend(policy.fallback.iter().cloned());
-    for file in extra {
-        names.push(file.strip_prefix(home.join(".gemini"))?.to_owned());
+#[derive(Default)]
+struct Workspace {
+    dirs: Vec<PathBuf>,
+    rules: BTreeSet<PathBuf>,
+    gemini: BTreeSet<PathBuf>,
+    codex: BTreeSet<PathBuf>,
+    opencode: BTreeSet<PathBuf>,
+    remaining: usize,
+}
+
+fn discover_workspace(home: &Path, root: &Path, targets: &[Target]) -> Result<Workspace> {
+    let mut scan = Workspace {
+        gemini: gemini_settings(home)?,
+        opencode: opencode_settings(home)?,
+        remaining: 1_000_000,
+        ..Workspace::default()
+    };
+    if metadata(&root.join("rules.private"))?.is_none() {
+        return Ok(scan);
     }
-    let mut remaining = 1_000_000usize;
+    let mut dirs = vec![std::env::current_dir()?];
     while let Some(dir) = dirs.pop() {
-        for name in &names {
-            remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
-            let path = dir.join(name);
-            if metadata(&path)?.is_some() {
-                paths.insert(path);
-                ensure!(paths.len() <= 512, "Too many workspace instructions");
-            }
-        }
-        let in_rules = dir.ancestors().any(|p| p.ends_with(".claude/rules"));
+        let in_rules = dir.ancestors().any(|p| has_suffix(p, ".claude/rules"));
         for item in fs::read_dir(&dir)? {
-            remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
+            scan.remaining =
+                scan.remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
             let entry = item?;
             let kind = entry.file_type()?;
             if kind.is_dir() {
@@ -565,28 +567,71 @@ fn descendant_readers(
                     "Cannot isolate linked workspace directory or target"
                 );
             }
+            scan.record_settings(&path)?;
             if in_rules && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md")) {
-                paths.insert(path);
-                ensure!(paths.len() <= 512, "Too many workspace instructions");
+                scan.rules.insert(path);
+                ensure!(scan.rules.len() <= 512, "Too many workspace instructions");
             }
         }
+        scan.dirs.push(dir);
     }
-    Ok(paths)
+    Ok(scan)
+}
+
+fn has_suffix(path: &Path, tail: &str) -> bool {
+    let mut parts = path.components().rev();
+    Path::new(tail)
+        .components()
+        .rev()
+        .all(|p| parts.next().is_some_and(|c| same_component(c.as_os_str(), p.as_os_str())))
+}
+
+impl Workspace {
+    fn record_settings(&mut self, path: &Path) -> Result<()> {
+        if has_suffix(path, ".codex/config.toml") {
+            self.codex.insert(path.to_owned());
+        } else if has_suffix(path, ".gemini/settings.json") {
+            self.gemini.insert(path.to_owned());
+        } else if has_suffix(path, "opencode.json") || has_suffix(path, "opencode.jsonc") {
+            self.opencode.insert(path.to_owned());
+        }
+        ensure!(
+            self.codex
+                .len()
+                .saturating_add(self.gemini.len())
+                .saturating_add(self.opencode.len())
+                <= 512,
+            "Too many workspace settings"
+        );
+        Ok(())
+    }
 }
 
 fn workspace_files(
     policy: &DocPolicy,
     home: &Path,
-    root: &Path,
-    targets: &[Target],
+    scan: &Workspace,
     extra: &BTreeSet<PathBuf>,
     settings: &mut BTreeSet<PathBuf>,
 ) -> Result<BTreeSet<PathBuf>> {
-    let mut paths = if metadata(&root.join("rules.private"))?.is_some() {
-        descendant_readers(policy, home, extra, targets)?
-    } else {
-        BTreeSet::new()
-    };
+    let mut paths = scan.rules.clone();
+    let mut names = WORKSPACE_NAMES.map(PathBuf::from).to_vec();
+    names.push(PathBuf::from(".claude/CLAUDE.md"));
+    names.extend(policy.fallback.iter().cloned());
+    for file in extra {
+        names.push(file.strip_prefix(home.join(".gemini"))?.to_owned());
+    }
+    let mut remaining = scan.remaining;
+    for dir in &scan.dirs {
+        for name in &names {
+            remaining = remaining.checked_sub(1).context("Workspace scan limit exceeded")?;
+            let path = dir.join(name);
+            if metadata(&path)?.is_some() {
+                paths.insert(path);
+                ensure!(paths.len() <= 512, "Too many workspace instructions");
+            }
+        }
+    }
     let global = home.join(".gemini");
     for parent in std::env::current_dir()?.ancestors() {
         for name in WORKSPACE_NAMES {
@@ -642,10 +687,16 @@ impl DocPolicy {
     }
 }
 
+fn named_profile(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().ends_with(".config.toml"))
+}
+
 fn codex_paths(
     home: &Path,
     policy: &mut DocPolicy,
     settings: &mut BTreeSet<PathBuf>,
+    descendants: &BTreeSet<PathBuf>,
 ) -> Result<Vec<(&'static str, PathBuf)>> {
     let mut files = BTreeSet::from([
         home.join(".codex/config.toml"),
@@ -659,6 +710,18 @@ fn codex_paths(
         files.insert(parent.join(".codex/config.toml"));
         if parent == home {
             break;
+        }
+    }
+    files.extend(descendants.iter().cloned());
+    for dir in BTreeSet::from([home.join(".codex"), agent_dir(home, "CODEX_HOME", ".codex")]) {
+        if metadata(&dir)?.is_some() {
+            for item in fs::read_dir(dir)? {
+                let path = item?.path();
+                if named_profile(&path) {
+                    files.insert(path);
+                    ensure!(files.len() <= 512, "Too many Codex layers");
+                }
+            }
         }
     }
     let mut readers = vec![
@@ -690,6 +753,8 @@ fn read_codex_layer(
     let value: toml::Table =
         toml::from_str(&contents).map_err(|_| anyhow::anyhow!("Invalid Codex configuration"))?;
     let base = file.parent().context("Missing Codex configuration directory")?;
+    let project = base.parent().filter(|p| p.starts_with(cwd));
+    let optional = named_profile(file) || project.is_some_and(|p| p != cwd);
     for (idx, table) in std::iter::once(&value)
         .chain(
             value
@@ -700,7 +765,7 @@ fn read_codex_layer(
         )
         .enumerate()
     {
-        policy.include(table, idx != 0)?;
+        policy.include(table, idx != 0 || optional)?;
         for key in ["model_instructions_file", "experimental_instructions_file"] {
             if let Some(setting) = table.get(key) {
                 let name = setting.as_str().context("Invalid Codex instruction filename")?;
@@ -713,6 +778,7 @@ fn read_codex_layer(
                 } else {
                     readers.push(("codex", base.join(name)));
                     readers.push(("codex", cwd.join(name)));
+                    readers.extend(project.map(|dir| ("codex", dir.join(name))));
                 }
             }
         }
@@ -791,7 +857,8 @@ fn check_paths(
     policy: &mut DocPolicy,
 ) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
     distinct_targets(targets)?;
-    let mut settings = gemini_settings(home)?;
+    let scan = discover_workspace(home, root, targets)?;
+    let mut settings = scan.gemini.clone();
     let extra = gemini_readers(home, &settings, targets).context("Inspecting Gemini settings")?;
     if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
         for file in &extra {
@@ -799,8 +866,8 @@ fn check_paths(
             check_dedicated(file, common)?;
         }
     }
-    let codex = codex_paths(home, policy, &mut settings)?;
-    let workspace = workspace_files(policy, home, root, targets, &extra, &mut settings)?;
+    let codex = codex_paths(home, policy, &mut settings, &scan.codex)?;
+    let workspace = workspace_files(policy, home, &scan, &extra, &mut settings)?;
     let mut imports = BTreeSet::new();
     let mut protected = BTreeSet::from([root.join("rules.private")]);
     let mut foreign = protected.clone();
@@ -834,7 +901,7 @@ fn check_paths(
         }
     }
     settings.insert(agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("AGENTS.md"));
-    let files = opencode_settings(home)?;
+    let files = scan.opencode;
     let destinations = protected.into_iter().collect::<Vec<_>>();
     check_opencode(home, &foreign.into_iter().collect::<Vec<_>>(), &files, &mut imports)?;
     check_sources(home, root, targets, settings.into_iter().chain(files).collect())?;

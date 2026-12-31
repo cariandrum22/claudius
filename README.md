@@ -613,6 +613,10 @@ because descendant instruction files can refer to the same path.
 When `rules.private/` exists, sync scans the working tree, including hidden
 directories, for standard instruction files, nested Claude rules, configured
 Gemini filenames and Codex fallback filenames.
+The scan reads descendant Gemini, Codex and OpenCode settings before checking
+these files. Sync also checks named Codex profiles (`<name>.config.toml`)
+in both the default and configured Codex home, including their instruction
+paths and document size limits.
 It checks links and indirect imports before writing. Directory symlinks,
 unreadable directories, or more than one million directory entries and filename
 probes combined stop the scan. Run from a smaller trusted workspace if needed.
