@@ -524,7 +524,7 @@ mod tests {
         };
 
         let result = validate_app_config(&config);
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -561,7 +561,7 @@ mod tests {
         });
 
         let warnings = validate_claude_settings(&json);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
@@ -573,7 +573,7 @@ mod tests {
         });
 
         let warnings = validate_claude_settings(&json);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
@@ -586,14 +586,14 @@ mod tests {
         });
 
         let warnings = validate_claude_settings(&json);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
     fn test_validate_claude_settings_not_object() {
         let json = json!("not an object");
         let warnings = validate_claude_settings(&json);
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, Vec::<String>::new());
     }
 
     #[test]
@@ -611,7 +611,7 @@ mod tests {
         let (value, result) = validate_json_file_as(&file_path, JsonConfigKind::Claude)
             .expect("Failed to validate JSON file");
         assert_eq!(value.get("apiKeyHelper"), Some(&serde_json::json!("/bin/helper")));
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -668,7 +668,7 @@ mod tests {
         fs::write(&file_path, content.to_string()).expect("Failed to write file");
 
         let (_, result) = validate_json_file(&file_path).expect("Failed to validate JSON file");
-        assert!(result.diagnostics.is_empty()); // Unknown file types don't validate
+        assert_eq!(result.diagnostics, []); // Unknown file types don't validate
     }
 
     #[test]
@@ -682,7 +682,7 @@ mod tests {
             .expect("Failed to write file");
 
         let (_, result) = validate_json_file(&file_path).expect("Failed to validate JSON file");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
 
         let (_, claude_result) = validate_json_file_as(&file_path, JsonConfigKind::Claude)
             .expect("Failed to validate Claude JSON file");
@@ -697,7 +697,7 @@ mod tests {
     fn test_pre_validate_settings_missing_file() {
         let result = pre_validate_settings("/nonexistent/settings.json")
             .expect("Failed to pre-validate settings");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -712,7 +712,7 @@ mod tests {
         fs::write(&file_path, content.to_string()).expect("Failed to write file");
 
         let result = pre_validate_settings(&file_path).expect("Failed to pre-validate settings");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -735,7 +735,7 @@ mod tests {
         let (settings, result) = validate_and_parse_settings("/nonexistent/settings.json")
             .expect("Failed to validate and parse settings");
         assert!(settings.is_none());
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -785,7 +785,7 @@ mod tests {
         let (settings, result) = validate_and_parse_gemini_settings("/nonexistent/gemini.json")
             .expect("Failed to validate and parse gemini settings");
         assert!(settings.is_none());
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -823,7 +823,7 @@ mod tests {
 
         let (settings_opt, result) = validate_and_parse_gemini_settings(&file_path)
             .expect("Failed to validate and parse gemini settings");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
 
         let settings = settings_opt.expect("Settings should be present");
         assert_eq!(
@@ -852,7 +852,7 @@ mod tests {
 
         let result =
             validate_gemini_command_file(&file_path).expect("Gemini command should validate");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]
@@ -881,7 +881,7 @@ mod tests {
 
         let result = validate_claude_code_subagent_file(&file_path)
             .expect("Claude Code subagent should validate");
-        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.diagnostics, []);
     }
 
     #[test]

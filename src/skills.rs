@@ -2253,7 +2253,7 @@ mod tests {
         let target_dir = temp_dir.path().join("target");
 
         let result = sync_skills(&source_dir, &target_dir).expect("sync_skills should succeed");
-        assert!(result.is_empty());
+        assert_eq!(result, Vec::<String>::new());
         assert!(target_dir.exists());
     }
 
@@ -2512,12 +2512,12 @@ mod tests {
         let skills_dir = temp_dir.path().join("skills");
 
         let result = list_skills(&skills_dir).expect("list_skills should succeed");
-        assert!(result.is_empty());
+        assert_eq!(result, Vec::<String>::new());
 
         fs::create_dir_all(&skills_dir).expect("Failed to create skills directory");
         let result_after_create =
             list_skills(&skills_dir).expect("list_skills should succeed after create");
-        assert!(result_after_create.is_empty());
+        assert_eq!(result_after_create, Vec::<String>::new());
     }
 
     #[test]

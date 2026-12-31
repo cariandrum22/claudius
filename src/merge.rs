@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(existing.url.as_deref(), Some("https://mcp.notion.com/mcp"));
         assert_eq!(existing.server_type.as_deref(), Some("http"));
         assert!(existing.command.is_none());
-        assert!(existing.args.is_empty());
+        assert_eq!(existing.args, Vec::<String>::new());
         assert!(existing.env.is_empty());
         assert!(!existing.extra.contains_key("cwd"));
         assert_eq!(existing.extra.get("startupTimeoutSec"), Some(&json!(30)));

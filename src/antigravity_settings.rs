@@ -431,7 +431,10 @@ mod tests {
     #[test]
     fn validate_settings_warns_about_mcp_servers_key() {
         assert_eq!(validate_antigravity_settings(&json!({"mcpServers": {}})).len(), 1);
-        assert!(validate_antigravity_settings(&json!({"verbosity": "medium"})).is_empty());
+        assert_eq!(
+            validate_antigravity_settings(&json!({"verbosity": "medium"})),
+            Vec::<String>::new()
+        );
         assert_eq!(validate_antigravity_settings(&json!([])).len(), 1);
     }
 }

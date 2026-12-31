@@ -29,7 +29,7 @@ claudius --list-commands
 ```
 
 ### Prerequisites
-- Rust 1.97.1 or higher
+- Rust 1.101.0 or higher
 - Nix 2.19.0 or higher (optional, for development)
 
 ### Basic Usage
@@ -1358,7 +1358,7 @@ Coverage builds are slower than normal builds. For day-to-day development, run t
 
 ### Rust Version Compatibility
 
-This project targets **Rust 1.97.1+** (see `clippy.toml` `msrv`). The Nix devShell uses the latest
+This project targets **Rust 1.101.0+** (see `clippy.toml` `msrv`). The Nix devShell uses the latest
 stable Rust pinned by `flake.lock`.
 
 ### How to Update Dependencies

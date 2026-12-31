@@ -144,7 +144,7 @@ mod tests {
 
         let config: McpServerConfig = serde_json::from_str(json).unwrap();
         assert_eq!(config.command.as_deref(), Some("simple-server"));
-        assert!(config.args.is_empty());
+        assert_eq!(config.args, Vec::<String>::new());
         assert!(config.env.is_empty());
     }
 }
