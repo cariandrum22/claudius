@@ -305,4 +305,95 @@ mod tests {
         sync(dir.path(), "all").arg("--check").assert().code(2);
         Ok(())
     }
+    #[test]
+    fn reject_reader_aliases_even_before_output_exists() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        overlay(home, "opencode")?;
+        let native = home.join(".config/opencode");
+        let reader = home.join(".codex");
+        symlink(".config/opencode", &reader)?;
+        sync(home, "opencode").assert().code(2);
+        fs::remove_file(&reader)?;
+        fs::create_dir(&reader)?;
+        symlink("../.config/opencode/AGENTS.md", reader.join("AGENTS.md"))?;
+        sync(home, "opencode").assert().code(2);
+        ensure!(!native.exists());
+        fs::remove_file(reader.join("AGENTS.md"))?;
+        sync(home, "claude")
+            .env("CLAUDE_CONFIG_DIR", reader.join("AGENTS.md"))
+            .assert()
+            .code(2);
+        ensure!(!reader.join("AGENTS.md").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn protect_resolved_source_trees() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let root = home.join(".config/claudius");
+        let public = home.join("public");
+        fs::rename(root.join("rules"), &public)?;
+        symlink(&public, root.join("rules"))?;
+        fs::write(public.join("AGENTS.md"), "original")?;
+        fs::write(root.join("global_context.toml"), "rules=['AGENTS']")?;
+        for path in [&public, &root.join("rules.private/codex")] {
+            sync(home, "codex").env("CODEX_HOME", path).assert().code(2);
+        }
+        ensure!(fs::read_to_string(public.join("AGENTS.md"))? == "original");
+        ensure!(!root.join("rules.private").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn gemini_comments_and_duplicate_checks_cover_all_discovered_files() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        let gemini = home.join(".gemini");
+        fs::create_dir_all(gemini.join("config"))?;
+        fs::write(
+            gemini.join("settings.json"),
+            r#"{
+        // Keep URLs intact
+        "url":"https://example.org/", /* context */
+        "context":{"fileName":"AGENTS.md"}
+    }"#,
+        )?;
+        sync(home, "gemini").arg("--dry-run").assert().success();
+        let empty = "<!-- claudius:managed:start -->\n\n<!-- claudius:managed:end -->";
+        for (name, body) in [
+            ("GEMINI.md", "# First".to_owned()),
+            ("AGENTS.md", "# First".to_owned()),
+            ("config/AGENTS.md", format!("{empty}\n# First")),
+            ("config/AGENTS.md", format!("# First\n{empty}")),
+        ] {
+            let path = gemini.join(name);
+            fs::write(&path, body)?;
+            for agent in ["gemini", "antigravity", "all"] {
+                sync(home, agent).arg("--dry-run").assert().code(2);
+            }
+            fs::remove_file(path)?;
+        }
+        sync(home, "all").assert().success();
+        ensure!(gemini.join("AGENTS.md").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn ignore_code_examples_on_both_sides_of_heading_check() -> Result<()> {
+        let dir = setup()?;
+        let home = dir.path();
+        fs::create_dir(home.join(".codex"))?;
+        fs::write(
+            home.join(".codex/AGENTS.md"),
+            "~~~sh\n# First\n~~~\n\n    # Second\n\n# Example",
+        )?;
+        fs::write(
+            home.join(".config/claudius/rules/first.md"),
+            "# First\n\n```sh\n# Example\n```",
+        )?;
+        sync(home, "codex").assert().success();
+        Ok(())
+    }
 }

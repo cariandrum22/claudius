@@ -111,8 +111,11 @@ fn gemini_file(home: &Path) -> Result<PathBuf> {
         if !settings.try_exists()? {
             continue;
         }
+        let mut json = fs::read_to_string(settings)?;
+        json_strip_comments::strip_comments_in_place(&mut json)
+            .context("Invalid Gemini settings")?;
         let value: serde_json::Value =
-            serde_json::from_slice(&fs::read(settings)?).context("Invalid Gemini settings")?;
+            serde_json::from_str(&json).context("Invalid Gemini settings")?;
         let Some(setting) = value.pointer("/context/fileName") else { continue };
         let name = match setting {
             serde_json::Value::Array(names) if names.len() == 1 => {
@@ -146,7 +149,7 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
         result.push(Target { agent: "claude-code", path, common: true });
     }
     if wants("codex") {
-        result.push(Target { agent: "codex", path: codex.clone(), common: true });
+        result.push(Target { agent: "codex", path: codex, common: true });
     }
     if wants("gemini") || wants("antigravity") {
         let path = gemini_file(home)?;
@@ -156,6 +159,7 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
             "AGENTS.md"
         });
         ensure!(!has_block(&other)?, "Resolve previous Gemini managed file before switching names");
+        check_dedicated(&other, common)?;
         let shared = wants("gemini") || has_block(&path)?;
         let dedicated = agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md");
         if shared {
@@ -169,10 +173,7 @@ fn targets(home: &Path, requested: &str, common: &str) -> Result<Vec<Target>> {
         }
     }
     if wants("opencode") {
-        result.push(Target { agent: "opencode", path: opencode.clone(), common: true });
-    }
-    for target in &result {
-        check_readers(home, target, &codex, &opencode)?;
+        result.push(Target { agent: "opencode", path: opencode, common: true });
     }
     Ok(result)
 }
@@ -183,24 +184,68 @@ fn agent_dir(home: &Path, key: &str, default: &str) -> PathBuf {
         .map_or_else(|| home.join(default), PathBuf::from)
 }
 
-// Check every selected destination against all potential readers, including
-// agents outside this invocation. Unrelated overlaps do not affect the write.
-fn check_readers(home: &Path, target: &Target, codex: &Path, opencode: &Path) -> Result<()> {
-    let gemini = home.join(".gemini/AGENTS.md");
-    let dedicated = agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md");
-    for (reader, file) in [
-        ("codex", codex),
-        ("opencode", opencode),
-        ("gemini", gemini.as_path()),
-        ("antigravity", dedicated.as_path()),
-    ] {
-        if reader != target.agent {
-            ensure!(file != target.path, "Instruction path overlaps {reader}");
+// Resolve links one component at a time: canonicalize alone fails when a
+// reader links to an instruction file that will only exist after staging.
+fn resolve_reader(path: &Path, budget: &mut usize) -> Result<PathBuf> {
+    ensure!(path.is_absolute(), "Expected an absolute discovery path");
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                resolved.pop();
+            },
+            Component::Normal(name) => {
+                resolved.push(name);
+                if metadata(&resolved)?.is_some_and(|meta| meta.is_symlink()) {
+                    *budget = budget.checked_sub(1).context("Too many discovery links")?;
+                    let link = fs::read_link(&resolved)?;
+                    resolved.pop();
+                    resolved = resolve_reader(&resolved.join(link), budget)?;
+                }
+            },
+            _ => resolved.push(component),
+        }
+    }
+    Ok(resolved)
+}
+
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+fn check_paths(home: &Path, root: &Path, targets: &[Target]) -> Result<()> {
+    let readers = [
+        ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
+        ("opencode", agent_paths::opencode_config_dir(home).join("AGENTS.md")),
+        ("gemini", home.join(".gemini/AGENTS.md")),
+        ("gemini", home.join(".gemini/GEMINI.md")),
+        ("antigravity", agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md")),
+        ("antigravity", home.join(".gemini/config/GEMINI.md")),
+        ("claude-code", agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md")),
+        ("claude-code", home.join(".claude/CLAUDE.md")),
+    ];
+    for (reader, file) in readers {
+        let resolved = resolve_reader(&file, &mut 40)?;
+        for target in targets {
+            if reader != target.agent {
+                ensure!(
+                    !overlaps(&resolved, &target.path) && !overlaps(&file, &target.path),
+                    "Instruction path overlaps {reader}"
+                );
+            }
+        }
+    }
+    for source in [root.join("rules"), root.join("rules.private")] {
+        let resolved = resolve_reader(&source, &mut 40)?;
+        for target in targets {
+            ensure!(
+                !overlaps(&resolved, &target.path) && !overlaps(&source, &target.path),
+                "Instruction path overlaps rule sources"
+            );
         }
     }
     Ok(())
 }
-
 #[derive(PartialEq, Eq)]
 struct Snapshot {
     bytes: Vec<u8>,
@@ -247,29 +292,48 @@ fn bounds(bytes: &[u8]) -> Result<Option<(usize, usize)>> {
     Ok(start.zip(end))
 }
 
-fn is_heading(line: &str) -> bool {
-    let rest = line.trim_start_matches('#');
-    (1..=6).contains(&line.len().saturating_sub(rest.len()))
-        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+fn headings(markdown: &str) -> BTreeSet<String> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut result = BTreeSet::new();
+    let mut current = None;
+    for event in Parser::new(markdown) {
+        match event {
+            Event::Start(Tag::Heading { .. }) => current = Some(String::new()),
+            Event::Text(text) | Event::Code(text) => {
+                if let Some(title) = &mut current {
+                    title.push_str(&text);
+                }
+            },
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some(title) = current.take() {
+                    result.insert(title);
+                }
+            },
+            _ => {},
+        }
+    }
+    result
 }
 
 fn check_headings(old: &[u8], body: &str) -> Result<()> {
-    let existing = String::from_utf8_lossy(old);
-    let headings: BTreeSet<_> = existing.lines().map(str::trim).collect();
     ensure!(
-        !body
-            .lines()
-            .map(str::trim)
-            .any(|line| is_heading(line) && headings.contains(line)),
-        "Duplicate unmanaged heading; reconcile manually before initial sync"
+        headings(&String::from_utf8_lossy(old)).is_disjoint(&headings(body)),
+        "Duplicate unmanaged heading; reconcile manually before sync"
     );
     Ok(())
+}
+
+fn check_unmanaged(bytes: &[u8], start: usize, end: usize, body: &str) -> Result<()> {
+    let prefix = bytes.get(..start).context("Invalid start")?;
+    let suffix = bytes.get(end..).context("Invalid end")?;
+    check_headings(&[prefix, suffix].concat(), body)
 }
 
 // Antigravity also discovers the Gemini file. Never append a second common block.
 fn check_dedicated(path: &Path, common: &str) -> Result<()> {
     let Some(old) = snapshot(path)? else { return Ok(()) };
     if let Some((start, end)) = bounds(&old.bytes)? {
+        check_unmanaged(&old.bytes, start, end, common)?;
         let managed = old.bytes.get(start..end).context("Invalid managed range")?;
         ensure!(
             std::str::from_utf8(managed)?
@@ -291,6 +355,7 @@ fn check_dedicated(path: &Path, common: &str) -> Result<()> {
 fn merge(old: &[u8], body: &str) -> Result<Vec<u8>> {
     let block = format!("{START}\n{body}\n{END}");
     if let Some((start, end)) = bounds(old)? {
+        check_unmanaged(old, start, end, body)?;
         let (prefix, rest) = old.split_at(start);
         let (region, suffix) = rest.split_at(end.saturating_sub(start));
         let managed = std::str::from_utf8(region)?;
@@ -430,7 +495,9 @@ pub fn sync(args: &SyncContextArgs) -> Result<Vec<&'static str>> {
     let common = public_rules(&root)?;
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut changes = Vec::new();
-    for target in targets(home.home_dir(), &args.agent, &common)? {
+    let selected = targets(home.home_dir(), &args.agent, &common)?;
+    check_paths(home.home_dir(), &root, &selected)?;
+    for target in selected {
         ensure!(
             !paths
                 .iter()
