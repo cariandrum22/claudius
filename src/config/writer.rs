@@ -1,7 +1,7 @@
 use super::{ClaudeConfig, McpServersConfig, Settings};
 use crate::codex_settings::CodexSettings;
 use anyhow::Context;
-use chrono::Local;
+use jiff::ZonedDateTime;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -40,13 +40,13 @@ pub fn backup_file<P: AsRef<Path>>(path: P) -> anyhow::Result<Option<String>> {
         return Ok(None);
     }
 
-    let timestamp = Local::now().format("%Y%m%d_%H%M%S");
+    let timestamp = ZonedDateTime::now().strftime("%Y%m%d_%H%M%S").to_string();
     let file_name = path_ref.file_name().and_then(|name| name.to_str()).unwrap_or("claude.json");
     let source_metadata = fs::metadata(path_ref)?;
 
     let mut suffix = 0_u64;
     loop {
-        let backup_path = backup_path(path_ref, file_name, &timestamp.to_string(), suffix);
+        let backup_path = backup_path(path_ref, file_name, &timestamp, suffix);
         match OpenOptions::new().write(true).create_new(true).open(&backup_path) {
             Ok(mut backup) => {
                 let backup_result = (|| -> anyhow::Result<()> {

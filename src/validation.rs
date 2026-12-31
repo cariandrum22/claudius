@@ -160,7 +160,7 @@ struct MarkdownAgentFrontmatter {
     name: String,
     description: String,
     #[serde(flatten)]
-    _extra: std::collections::BTreeMap<String, serde_yaml::Value>,
+    _extra: std::collections::BTreeMap<String, yaml_serde::Value>,
 }
 
 /// Validates a JSON file, inferring its settings schema from the file name only.
@@ -377,7 +377,7 @@ pub fn validate_claude_code_subagent_file<P: AsRef<Path>>(path: P) -> Result<Val
     })?;
 
     let metadata: MarkdownAgentFrontmatter =
-        serde_yaml::from_str(frontmatter).with_context(|| {
+        yaml_serde::from_str(frontmatter).with_context(|| {
             format!("Failed to parse Claude Code subagent frontmatter: {}", path_ref.display())
         })?;
 
@@ -413,7 +413,7 @@ pub fn validate_gemini_agent_file<P: AsRef<Path>>(path: P) -> Result<ValidationR
     })?;
 
     let metadata: MarkdownAgentFrontmatter =
-        serde_yaml::from_str(frontmatter).with_context(|| {
+        yaml_serde::from_str(frontmatter).with_context(|| {
             format!("Failed to parse Gemini agent frontmatter: {}", path_ref.display())
         })?;
 

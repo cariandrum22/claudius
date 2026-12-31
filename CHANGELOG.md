@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Replaced `chrono` with `jiff` and `serde_yaml` with `yaml_serde` to remove
+  the unmaintained `chrono` and `unsafe-libyaml` dependencies. Backup filenames
+  still use local time and profiling filenames still use Unix seconds.
+
 ## [0.4.0] - 2027-01-01
 
 ### Added

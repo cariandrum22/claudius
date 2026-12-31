@@ -4,12 +4,12 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_yaml::{Mapping as YamlMapping, Value as YamlValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use tempfile::TempDir;
+use yaml_serde::{Mapping as YamlMapping, Value as YamlValue};
 
 const SKILL_FILE_NAME: &str = "SKILL.md";
 const CANONICAL_SKILL_FILE_NAME: &str = "skill.yaml";
@@ -800,7 +800,7 @@ fn optional_string_list_frontmatter_value(
     frontmatter
         .get(yaml_key(key))
         .map(|value| {
-            serde_yaml::from_value::<Vec<String>>(value.clone()).map_err(|error| {
+            yaml_serde::from_value::<Vec<String>>(value.clone()).map_err(|error| {
                 anyhow::anyhow!("expected `{key}` to be a list of strings: {error}")
             })
         })
@@ -942,7 +942,7 @@ fn format_markdown_body_override(body: &str) -> String {
 }
 
 fn serialize_yaml_struct<T: Serialize>(value: &T) -> Result<String> {
-    let serialized = serde_yaml::to_string(value).context("Failed to serialize YAML")?;
+    let serialized = yaml_serde::to_string(value).context("Failed to serialize YAML")?;
     Ok(serialized.strip_prefix("---\n").unwrap_or(&serialized).to_string())
 }
 
@@ -1302,7 +1302,7 @@ fn load_canonical_skill_definition(candidate: &SkillCandidate) -> Result<Canonic
     let definition_path = candidate.path.join(CANONICAL_SKILL_FILE_NAME);
     let content = fs::read_to_string(&definition_path)
         .with_context(|| format!("Failed to read {}", definition_path.display()))?;
-    let definition: CanonicalSkillDefinition = serde_yaml::from_str(&content)
+    let definition: CanonicalSkillDefinition = yaml_serde::from_str(&content)
         .with_context(|| format!("Failed to parse {}", definition_path.display()))?;
 
     if definition.version != 1 {
@@ -1714,7 +1714,7 @@ fn parse_legacy_skill_document(path: &Path) -> Result<LegacySkillDocument> {
         anyhow::anyhow!("Failed to extract Markdown body from {}", path.display())
     })?;
 
-    let frontmatter = match serde_yaml::from_str::<YamlMapping>(frontmatter_text) {
+    let frontmatter = match yaml_serde::from_str::<YamlMapping>(frontmatter_text) {
         Ok(parsed) => Some(parsed),
         Err(error) => {
             return Ok(LegacySkillDocument {
@@ -1780,7 +1780,7 @@ fn render_claude_family_skill_markdown(
         target_overlay
             .allowed_tools
             .as_ref()
-            .map(|value| serde_yaml::to_value(value).expect("allowed tools should serialize")),
+            .map(|value| yaml_serde::to_value(value).expect("allowed tools should serialize")),
     );
     insert_optional_yaml_value(&mut frontmatter, "arguments", target_overlay.arguments.clone());
     insert_optional_yaml_value(
@@ -1851,7 +1851,7 @@ fn render_markdown_with_frontmatter(frontmatter: &YamlMapping, body: &str) -> Re
 }
 
 fn serialize_yaml_document(value: &YamlValue) -> Result<String> {
-    let serialized = serde_yaml::to_string(value).context("Failed to serialize YAML")?;
+    let serialized = yaml_serde::to_string(value).context("Failed to serialize YAML")?;
     Ok(serialized.strip_prefix("---\n").unwrap_or(&serialized).to_string())
 }
 
@@ -2245,6 +2245,42 @@ fn normalize_skill_relative_path(skill_name: &str, suffix: &str) -> String {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn legacy_yaml_round_trip_preserves_types_and_multiline_text() -> Result<()> {
+        let dir = TempDir::new()?;
+        let path = dir.path().join("SKILL.md");
+        fs::write(
+            &path,
+            "---
+name: review
+description: |-
+  日本語: review
+  next line
+metadata:
+  version: '001'
+  enabled: false
+allowed-tools: [Read, Write]
+---
+
+Body
+",
+        )?;
+        let original = parse_legacy_skill_document(&path)?;
+        let fields = original.frontmatter.context("missing frontmatter")?;
+        let metadata = fields.get("metadata").context("missing metadata")?;
+        anyhow::ensure!(metadata.get("version").and_then(YamlValue::as_str) == Some("001"));
+        anyhow::ensure!(metadata.get("enabled").and_then(YamlValue::as_bool) == Some(false));
+        anyhow::ensure!(
+            fields.get("description").and_then(YamlValue::as_str)
+                == Some("日本語: review\nnext line")
+        );
+        fs::write(&path, render_markdown_with_frontmatter(&fields, &original.body)?)?;
+        let rendered = parse_legacy_skill_document(&path)?;
+        anyhow::ensure!(rendered.frontmatter == Some(fields));
+        anyhow::ensure!(rendered.body.trim() == "Body");
+        Ok(())
+    }
 
     #[test]
     fn test_sync_skills_empty_source() {
