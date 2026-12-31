@@ -343,7 +343,7 @@ fn opencode_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
             }
         }
     }
-    if let Some(file) = std::env::var_os("OPENCODE_CONFIG") {
+    if let Some(file) = std::env::var_os("OPENCODE_CONFIG").filter(|v| !v.is_empty()) {
         paths.insert(cwd.join(file));
     }
     Ok(paths)
@@ -402,7 +402,9 @@ fn check_opencode(home: &Path, targets: &[PathBuf], files: &BTreeSet<PathBuf>) -
         open_regular(&file.canonicalize()?)?.read_to_string(&mut json)?;
         check_instructions(home, file.parent().context("Invalid config path")?, json, targets)?;
     }
-    if let Ok(json) = std::env::var("OPENCODE_CONFIG_CONTENT") {
+    if let Some(json) =
+        std::env::var("OPENCODE_CONFIG_CONTENT").ok().filter(|s| !s.trim().is_empty())
+    {
         check_instructions(home, &std::env::current_dir()?, json, targets)?;
     }
     Ok(())
@@ -567,18 +569,23 @@ fn claude_rules(
     Ok(readers)
 }
 
-fn check_paths(
-    home: &Path,
-    root: &Path,
-    targets: &[Target],
-    common: &str,
-) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
+fn distinct_targets(targets: &[Target]) -> Result<()> {
     for (index, target) in targets.iter().enumerate() {
         ensure!(
             !targets.iter().take(index).any(|prev| overlaps(&prev.path, &target.path)),
             "Overlapping instruction targets"
         );
     }
+    Ok(())
+}
+
+fn check_paths(
+    home: &Path,
+    root: &Path,
+    targets: &[Target],
+    common: &str,
+) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
+    distinct_targets(targets)?;
     let mut settings = gemini_settings(home)?;
     let extra = gemini_readers(home, &settings, targets).context("Inspecting Gemini settings")?;
     if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
@@ -587,13 +594,15 @@ fn check_paths(
             check_dedicated(file, common)?;
         }
     }
-    let mut imports = workspace_files(home, &extra, &mut settings)?;
-    settings.extend(imports.iter().cloned());
+    let workspace = workspace_files(home, &extra, &mut settings)?;
+    let mut imports = BTreeSet::new();
     let mut protected = BTreeSet::from([root.join("rules.private")]);
+    let mut foreign = protected.clone();
     for (reader, file) in global_readers(home)
         .into_iter()
         .chain(codex_paths(home, &mut settings)?)
         .chain(claude_rules(home, &mut settings)?)
+        .chain(workspace.into_iter().map(|p| ("workspace", p)))
         .chain(extra.into_iter().map(|path| ("gemini", path)))
     {
         let resolved = resolve_reader(&file, &mut 40)?;
@@ -602,8 +611,9 @@ fn check_paths(
             "Reader overlaps private sources"
         );
         protected.extend([file.clone(), resolved.clone()]);
-        if matches!(reader, "claude-code" | "gemini" | "antigravity") {
-            imports.insert(file.clone());
+        imports.insert(file.clone());
+        if reader != "opencode" {
+            foreign.extend([file.clone(), resolved.clone()]);
         }
         for target in targets {
             if reader != target.agent {
@@ -617,7 +627,7 @@ fn check_paths(
     settings.insert(agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("AGENTS.md"));
     let files = opencode_settings(home)?;
     let destinations = protected.into_iter().collect::<Vec<_>>();
-    check_opencode(home, &destinations, &files)?;
+    check_opencode(home, &foreign.into_iter().collect::<Vec<_>>(), &files)?;
     check_sources(home, root, targets, settings.into_iter().chain(files).collect())?;
     Ok((imports, destinations))
 }

@@ -269,6 +269,53 @@ mod tests {
     }
 
     #[test]
+    fn opencode_accepts_empty_overrides_and_its_own_native_reader() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        sync(home, "opencode")
+            .env("OPENCODE_CONFIG", "")
+            .env("OPENCODE_CONFIG_CONTENT", "")
+            .assert()
+            .success();
+        let native = r#"{"instructions":["~/.config/opencode/AGENTS.md"]}"#;
+        for mode in ["--dry-run", "--check"] {
+            sync(home, "opencode")
+                .env("OPENCODE_CONFIG_CONTENT", native)
+                .arg(mode)
+                .assert()
+                .success();
+        }
+        sync(home, "opencode")
+            .env("OPENCODE_CONFIG_CONTENT", native)
+            .env("CODEX_HOME", home.join(".config/opencode"))
+            .assert()
+            .code(2);
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_private_links_and_all_rendered_imports_are_checked() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let private = overlay(home, "codex")?;
+        let ws = home.join("workspace");
+        fs::create_dir(ws.join(".gemini"))?;
+        fs::write(
+            ws.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"instructions.json"}}"#,
+        )?;
+        let reader = ws.join("instructions.json");
+        symlink(private, &reader)?;
+        sync(home, "codex").assert().code(2);
+        fs::remove_file(reader)?;
+        fs::write(home.join(".config/claudius/rules/first.md"), "@~/.claude/CLAUDE.md")?;
+        for agent in ["codex", "opencode"] {
+            sync(home, agent).assert().code(2);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn configured_opencode_readers_cannot_import_private_rules() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
