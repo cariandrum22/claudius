@@ -60,7 +60,7 @@ where
     let result = f();
 
     if let Ok(report) = guard.report().build() {
-        let file_name = format!("profile-{}-{}.pb", label, chrono::Utc::now().timestamp());
+        let file_name = format!("profile-{}-{}.pb", label, jiff::Timestamp::now().as_second());
         let profile = report.pprof()?;
         let mut content = Vec::new();
         profile.write_to_vec(&mut content)?;

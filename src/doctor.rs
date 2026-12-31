@@ -5,11 +5,11 @@ use crate::asset_sync::{inspect_managed_tree, ManagedTreeInspection, SourceFileM
 use crate::config::Config;
 use crate::skills;
 use anyhow::{Context, Result};
-use serde_yaml::{Mapping as YamlMapping, Value as YamlValue};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use yaml_serde::{Mapping as YamlMapping, Value as YamlValue};
 
 static YAML_FRONTMATTER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z")
@@ -710,7 +710,7 @@ fn shared_legacy_skill_contains_claude_only_metadata(path: &Path) -> bool {
     let Some(frontmatter_text) = captures.get(1).map(|capture| capture.as_str()) else {
         return false;
     };
-    let Ok(frontmatter) = serde_yaml::from_str::<YamlMapping>(frontmatter_text) else {
+    let Ok(frontmatter) = yaml_serde::from_str::<YamlMapping>(frontmatter_text) else {
         return false;
     };
 
