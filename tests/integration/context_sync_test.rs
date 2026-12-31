@@ -352,6 +352,26 @@ mod tests {
     }
 
     #[test]
+    fn protect_linked_configuration_and_fallback() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let gemini = home.join(".gemini");
+        fs::create_dir(&gemini)?;
+        let target = gemini.join("GEMINI.md");
+        fs::write(&target, "{}")?;
+        symlink(&target, gemini.join("settings.json"))?;
+        sync(home, "gemini").assert().code(2);
+        ensure!(fs::read_to_string(target)? == "{}");
+
+        let custom = home.join("custom");
+        symlink(&custom, home.join(".claude"))?;
+        overlay(home, "claude-code")?;
+        sync(home, "claude").env("CLAUDE_CONFIG_DIR", &custom).assert().code(2);
+        ensure!(!custom.exists());
+        Ok(())
+    }
+
+    #[test]
     fn protect_resolved_source_trees() -> Result<()> {
         let dir = setup()?;
         let home = dir.path();

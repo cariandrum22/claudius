@@ -254,12 +254,24 @@ fn check_paths(home: &Path, root: &Path, targets: &[Target]) -> Result<()> {
             }
         }
     }
-    for source in [root.join("rules"), root.join("rules.private")] {
+    for source in [
+        root.join("rules"),
+        root.join("rules.private"),
+        root.join("global_context.toml"),
+        root.join("config.toml"),
+        home.join(".gemini/settings.json"),
+        agent_paths::gemini_cli_system_settings_path(),
+        agent_paths::gemini_cli_system_defaults_path(),
+        agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"),
+        agent_dir(home, "CODEX_HOME", ".codex").join("config.toml"),
+        agent_paths::opencode_config_dir(home).join("opencode.json"),
+        agent_paths::opencode_config_dir(home).join("opencode.jsonc"),
+    ] {
         let resolved = resolve_reader(&source, &mut 40)?;
         for target in targets {
             ensure!(
                 !overlaps(&resolved, &target.path) && !overlaps(&source, &target.path),
-                "Instruction path overlaps rule sources"
+                "Instruction path overlaps rule sources or configuration"
             );
         }
     }
@@ -342,6 +354,20 @@ fn bounds(bytes: &[u8]) -> Result<Option<(usize, usize)>> {
         offset = offset.saturating_add(line.len());
     }
     ensure!(start.is_some() == end.is_some(), "Unpaired context marker");
+    if start.is_some() {
+        // A literal example in a code block is user content. Both markers
+        // must parse as independent HTML comments in the original document.
+        let markdown = String::from_utf8_lossy(bytes);
+        let mut comments = pulldown_cmark::Parser::new(&markdown).filter_map(|event| match event {
+            pulldown_cmark::Event::Html(text) if matches!(text.trim(), START | END) => Some(text),
+            _ => None,
+        });
+        ensure!(
+            comments.next().is_some_and(|s| s.trim() == START)
+                && comments.next().is_some_and(|s| s.trim() == END),
+            "Context markers must be standalone Markdown comments"
+        );
+    }
     Ok(start.zip(end))
 }
 
@@ -418,7 +444,9 @@ fn merge(old: &[u8], body: &str) -> Result<Vec<u8>> {
                 "Private source missing; review before removing managed instructions"
             );
         }
-        return Ok([prefix, block.as_bytes(), suffix].concat());
+        let merged = [prefix, block.as_bytes(), suffix].concat();
+        bounds(&merged)?;
+        return Ok(merged);
     }
     check_headings(old, body)?;
     let mut bytes = old.to_vec();
@@ -427,6 +455,7 @@ fn merge(old: &[u8], body: &str) -> Result<Vec<u8>> {
     }
     bytes.extend_from_slice(block.as_bytes());
     bytes.push(b'\n');
+    bounds(&bytes)?;
     Ok(bytes)
 }
 
@@ -442,7 +471,7 @@ fn plan(home: &Path, root: &Path, target: Target, common: &str) -> Result<Option
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
     if target.agent == "claude-code"
-        && overlaps(&target.path, &home.join(".claude/CLAUDE.md"))
+        && overlaps(&target.path, &resolve_reader(&home.join(".claude/CLAUDE.md"), &mut 40)?)
         && !private.is_empty()
     {
         let native = agent_paths::opencode_config_dir(home).join("AGENTS.md");
@@ -604,6 +633,8 @@ mod tests {
             format!("{START}\n{END}\n{START}\n{END}"),
             format!("{START}\n{START}\n{END}"),
             format!("prose {START}\n{END}"),
+            format!("~~~md\n{START}\nexample\n{END}\n~~~"),
+            "```open".to_owned(),
             END.to_owned(),
         ] {
             assert!(merge(input.as_bytes(), "replacement").is_err());
