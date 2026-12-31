@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0] - 2027-01-01
 
 ### Added
-- `claudius context sync --global` manages global instructions on Linux and macOS
+- `claudius context sync --global --agent all` manages global instructions on Linux and macOS
   for Claude Code, Codex, Gemini, Antigravity and OpenCode. It preserves content
   outside the managed block and supports shared and agent-specific private rules
   where the target can be isolated. Use `--dry-run` to preview, `--backup` to
