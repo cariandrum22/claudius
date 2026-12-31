@@ -351,27 +351,8 @@ fn gemini_settings(home: &Path) -> Result<BTreeSet<PathBuf>> {
     Ok(paths)
 }
 
-fn check_descendants(name: &str, targets: &[Target]) -> Result<()> {
-    let cwd = std::env::current_dir()?;
-    for target in targets.iter().filter(|t| t.agent != "gemini") {
-        if overlaps(&cwd, &target.path) {
-            let filename = Path::new(name).file_name().context("Missing context filename")?;
-            ensure!(
-                !target.path.file_name().is_some_and(|n| same_component(n, filename)),
-                "Sync target is a possible Gemini workspace descendant"
-            );
-        }
-    }
-    Ok(())
-}
-
-fn gemini_readers(
-    home: &Path,
-    settings: &BTreeSet<PathBuf>,
-    targets: &[Target],
-) -> Result<BTreeSet<PathBuf>> {
+fn gemini_readers(home: &Path, settings: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
     let mut readers = BTreeSet::new();
-    check_descendants("GEMINI.md", targets)?;
     for file in settings {
         if metadata(file)?.is_none() {
             continue;
@@ -404,7 +385,6 @@ fn gemini_readers(
                         && Path::new(name).components().all(|c| matches!(c, Component::Normal(_))),
                     "Unsafe Gemini context filename"
                 );
-                check_descendants(name, targets)?;
                 if !matches!(name, "GEMINI.md" | "AGENTS.md") {
                     readers.insert(home.join(".gemini").join(name));
                 }
@@ -515,6 +495,8 @@ fn check_instructions(
             paths.push(home.join(rest));
         } else {
             paths.push(base.join(name));
+            paths.push(agent_paths::opencode_config_dir(home).join(name));
+            paths.push(agent_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode").join(name));
             if base.starts_with(&cwd) {
                 paths.extend(base.ancestors().take_while(|p| *p != cwd).map(|dir| dir.join(name)));
             }
@@ -574,7 +556,7 @@ struct Workspace {
     remaining: usize,
 }
 
-fn discover_workspace(home: &Path, root: &Path, targets: &[Target]) -> Result<Workspace> {
+fn discover_workspace(home: &Path, targets: &[Target]) -> Result<Workspace> {
     let mut scan = Workspace {
         gemini: gemini_settings(home)?,
         opencode: opencode_settings(home)?,
@@ -582,11 +564,10 @@ fn discover_workspace(home: &Path, root: &Path, targets: &[Target]) -> Result<Wo
         ..Workspace::default()
     };
     let cwd = std::env::current_dir()?;
-    if metadata(&root.join("rules.private"))?.is_none()
-        && !targets.iter().any(|t| overlaps(&cwd, &t.path))
-    {
-        return Ok(scan);
-    }
+    ensure!(
+        !targets.iter().any(|t| overlaps(&cwd, &t.path)),
+        "Instruction target overlaps the current workspace"
+    );
     let mut dirs = vec![cwd];
     while let Some(dir) = dirs.pop() {
         let in_rules = dir.ancestors().any(|p| has_suffix(p, ".claude/rules"));
@@ -898,9 +879,9 @@ fn check_paths(
     policy: &mut DocPolicy,
 ) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
     distinct_targets(targets)?;
-    let scan = discover_workspace(home, root, targets)?;
+    let scan = discover_workspace(home, targets)?;
     let mut settings = scan.gemini.clone();
-    let extra = gemini_readers(home, &settings, targets).context("Inspecting Gemini settings")?;
+    let extra = gemini_readers(home, &settings).context("Inspecting Gemini settings")?;
     if targets.iter().any(|t| matches!(t.agent, "gemini" | "antigravity")) {
         for file in &extra {
             ensure!(!has_block(file)?, "Reconcile additional Gemini context");
@@ -1365,12 +1346,6 @@ fn plan(
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
-    if !private.is_empty() || (target.common && common.len() > 1) {
-        ensure!(
-            !overlaps(&std::env::current_dir()?, &target.path),
-            "Cannot isolate scoped private rules below the current working directory"
-        );
-    }
     if target.agent == "claude-code" && !private.is_empty() {
         check_claude_fallback(home, &target, common)?;
     }

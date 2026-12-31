@@ -651,10 +651,34 @@ mod tests {
     }
 
     #[test]
-    fn public_target_inside_workspace_cannot_alias_descendant_settings() -> Result<()> {
+    fn reject_public_destination_in_workspace_before_creation() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
         let codex = home.join("workspace/tools");
+        sync(home, "codex").env("CODEX_HOME", &codex).assert().code(2);
+        ensure!(!codex.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn opencode_global_base_applies_to_inline_configuration() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        sync(home, "codex")
+            .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
+            .env("OPENCODE_CONFIG_CONTENT", r#"{"instructions":["../../.codex/AGENTS.md"]}"#)
+            .assert()
+            .code(2);
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn public_target_outside_workspace_cannot_alias_descendant_settings() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let codex = home.join(".codex");
         let gemini = home.join("workspace/child/.gemini");
         fs::create_dir_all(&codex)?;
         fs::create_dir_all(&gemini)?;
