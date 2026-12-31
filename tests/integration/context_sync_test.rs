@@ -199,7 +199,7 @@ mod tests {
         fs::write(&target, "handwritten")?;
         fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
         sync(home, "codex").assert().success();
-        ensure!(fs::read_to_string(&target)?.starts_with("handwritten\n<!--"));
+        ensure!(fs::read_to_string(&target)?.starts_with("handwritten\n\n<!--"));
         ensure!(fs::metadata(&target)?.permissions().mode() & 0o777 == 0o644);
         let private = home.join(".config/claudius/rules.private/codex");
         fs::create_dir_all(&private)?;
@@ -261,19 +261,31 @@ mod tests {
         Ok(())
     }
 
+    fn local_guard(home: &Path) -> Result<()> {
+        fs::create_dir_all(home.join(".claude"))?;
+        fs::write(home.join(".claude/AGENTS.md"), "Use shared instructions only.\n")?;
+        Ok(())
+    }
+
     #[test]
     fn configured_opencode_readers_cannot_import_private_rules() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
         overlay(home, "claude-code")?;
         sync(home, "opencode").assert().success();
-        for pattern in ["~/.claude/CLAUDE.md", "~/.claude/*.md", "**/CLAUDE.md"] {
+        local_guard(home)?;
+        for pattern in [
+            "~/.config/claudius/rules.private/claude-code/first.md",
+            "~/.claude/CLAUDE.md",
+            "~/.claude/*.md",
+            "**/CLAUDE.md",
+        ] {
             fs::write(
                 home.join(".config/opencode/opencode.jsonc"),
                 format!(r#"{{"instructions":["{pattern}"]}}"#),
             )?;
             sync(home, "claude").assert().code(2);
-            ensure!(!home.join(".claude").exists());
+            ensure!(!home.join(".claude/CLAUDE.md").exists());
         }
         Ok(())
     }
@@ -283,6 +295,7 @@ mod tests {
         let dir = writable_fixture!();
         let home = dir.path();
         let profile = home.join("custom");
+        local_guard(home)?;
         overlay(home, "claude-code")?;
         sync(home, "opencode").env("OPENCODE_CONFIG_DIR", &profile).assert().success();
         sync(home, "claude").env("OPENCODE_CONFIG_DIR", &profile).assert().code(2);
@@ -300,7 +313,7 @@ mod tests {
         ] {
             fs::write(&config, body)?;
             sync(home, "claude").assert().code(2);
-            ensure!(!home.join(".claude").exists());
+            ensure!(!home.join(".claude/CLAUDE.md").exists());
         }
         Ok(())
     }
@@ -313,6 +326,8 @@ mod tests {
         sync(home, "claude").assert().code(2);
         ensure!(!home.join(".claude").exists());
         sync(home, "opencode").assert().success();
+        sync(home, "claude-code").assert().code(2);
+        local_guard(home)?;
         sync(home, "claude-code").assert().success();
         ensure!(fs::read_to_string(home.join(".claude/CLAUDE.md"))?.contains("scoped instruction"));
         Ok(())
@@ -419,6 +434,33 @@ mod tests {
             sync(home, "codex").current_dir(&child).env("CODEX_HOME", base).assert().code(2);
             ensure!(!base.join("AGENTS.md").exists());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn imports_protect_unselected_targets_and_private_sources() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        for path in ["~/.codex/AGENTS.md", "~/.config/claudius/rules.private/codex/first.md"] {
+            fs::write(home.join(".config/claudius/rules/first.md"), format!("@{path}"))?;
+            sync(home, "gemini").assert().code(2);
+            ensure!(!home.join(".gemini/GEMINI.md").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_instruction_imports_ignore_filename_extension() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        fs::create_dir(home.join(".gemini"))?;
+        fs::write(
+            home.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":"instructions.json"}}"#,
+        )?;
+        fs::write(home.join("instructions.json"), "@./.codex/AGENTS.md")?;
+        sync(home, "codex").assert().code(2);
         Ok(())
     }
 
@@ -649,6 +691,7 @@ mod tests {
         symlink(home, &alias)?;
         sync(&alias, "all").assert().success();
         overlay(home, "claude-code")?;
+        local_guard(home)?;
         sync(&alias, "claude").assert().success();
         sync(home, "antigravity")
             .env("OPENCODE_CONFIG_DIR", home.join(".GEMINI/config"))

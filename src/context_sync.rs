@@ -333,7 +333,7 @@ fn check_instructions(
     home: &Path,
     base: &Path,
     mut json: String,
-    targets: &[Target],
+    targets: &[PathBuf],
 ) -> Result<()> {
     json_strip_comments::strip_comments_in_place(&mut json).context("Invalid OpenCode settings")?;
     let value: serde_json::Value =
@@ -362,9 +362,9 @@ fn check_instructions(
         }
         for path in paths {
             let resolved = resolve_reader(&path, &mut 40)?;
-            for target in targets.iter().filter(|t| t.agent != "opencode") {
+            for target in targets {
                 ensure!(
-                    !overlaps(&resolved, &target.path) && !overlaps(&path, &target.path),
+                    !overlaps(&resolved, target) && !overlaps(&path, target),
                     "OpenCode instructions overlap another agent"
                 );
             }
@@ -373,10 +373,7 @@ fn check_instructions(
     Ok(())
 }
 
-fn check_opencode(home: &Path, targets: &[Target], files: &BTreeSet<PathBuf>) -> Result<()> {
-    if targets.iter().all(|t| t.agent == "opencode") {
-        return Ok(());
-    }
+fn check_opencode(home: &Path, targets: &[PathBuf], files: &BTreeSet<PathBuf>) -> Result<()> {
     for file in files {
         if metadata(file)?.is_none() {
             continue;
@@ -391,23 +388,26 @@ fn check_opencode(home: &Path, targets: &[Target], files: &BTreeSet<PathBuf>) ->
     Ok(())
 }
 
-fn workspace_files(home: &Path, extra: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
+fn workspace_files(
+    home: &Path,
+    extra: &BTreeSet<PathBuf>,
+    settings: &mut BTreeSet<PathBuf>,
+) -> Result<BTreeSet<PathBuf>> {
     let mut paths = BTreeSet::new();
     let global = home.join(".gemini");
     for parent in std::env::current_dir()?.ancestors() {
+        for name in ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"]
+        {
+            paths.insert(parent.join(name));
+        }
         for name in [
-            "AGENTS.md",
-            "AGENTS.override.md",
-            "CLAUDE.md",
-            "CLAUDE.local.md",
-            "GEMINI.md",
             ".mcp.json",
             ".agents/mcp_config.json",
             ".codex/config.toml",
             ".claude/settings.json",
             ".claude/settings.local.json",
         ] {
-            paths.insert(parent.join(name));
+            settings.insert(parent.join(name));
         }
         for file in extra {
             paths.insert(parent.join(file.strip_prefix(&global)?));
@@ -494,12 +494,26 @@ fn read_codex_layer(
     Ok(())
 }
 
+fn global_readers(home: &Path) -> [(&'static str, PathBuf); 9] {
+    [
+        ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.override.md")),
+        ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
+        ("opencode", agent_paths::opencode_config_dir(home).join("AGENTS.md")),
+        ("gemini", home.join(".gemini/AGENTS.md")),
+        ("gemini", home.join(".gemini/GEMINI.md")),
+        ("antigravity", agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md")),
+        ("antigravity", home.join(".gemini/config/GEMINI.md")),
+        ("claude-code", agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md")),
+        ("claude-code", home.join(".claude/CLAUDE.md")),
+    ]
+}
+
 fn check_paths(
     home: &Path,
     root: &Path,
     targets: &[Target],
     common: &str,
-) -> Result<BTreeSet<PathBuf>> {
+) -> Result<(BTreeSet<PathBuf>, Vec<PathBuf>)> {
     for (index, target) in targets.iter().enumerate() {
         ensure!(
             !targets.iter().take(index).any(|prev| overlaps(&prev.path, &target.path)),
@@ -514,26 +528,20 @@ fn check_paths(
             check_dedicated(file, common)?;
         }
     }
-    let mut imports = workspace_files(home, &extra)?;
+    let mut imports = workspace_files(home, &extra, &mut settings)?;
     settings.extend(imports.iter().cloned());
-    imports.retain(|p| p.extension().is_none_or(|e| e != "json" && e != "toml"));
-    let readers = [
-        ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.override.md")),
-        ("codex", agent_dir(home, "CODEX_HOME", ".codex").join("AGENTS.md")),
-        ("opencode", agent_paths::opencode_config_dir(home).join("AGENTS.md")),
-        ("gemini", home.join(".gemini/AGENTS.md")),
-        ("gemini", home.join(".gemini/GEMINI.md")),
-        ("antigravity", agent_paths::antigravity_shared_config_dir(home).join("AGENTS.md")),
-        ("antigravity", home.join(".gemini/config/GEMINI.md")),
-        ("claude-code", agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md")),
-        ("claude-code", home.join(".claude/CLAUDE.md")),
-    ];
-    for (reader, file) in readers
+    let mut protected = BTreeSet::from([root.join("rules.private")]);
+    for (reader, file) in global_readers(home)
         .into_iter()
         .chain(codex_paths(home, &mut settings)?)
         .chain(extra.into_iter().map(|path| ("gemini", path)))
     {
         let resolved = resolve_reader(&file, &mut 40)?;
+        ensure!(
+            !overlaps(&resolved, &root.join("rules.private")),
+            "Reader overlaps private sources"
+        );
+        protected.extend([file.clone(), resolved.clone()]);
         if matches!(reader, "claude-code" | "gemini" | "antigravity") {
             imports.insert(file.clone());
         }
@@ -546,10 +554,12 @@ fn check_paths(
             }
         }
     }
+    settings.insert(agent_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("AGENTS.md"));
     let files = opencode_settings(home)?;
-    check_opencode(home, targets, &files)?;
+    let destinations = protected.into_iter().collect::<Vec<_>>();
+    check_opencode(home, &destinations, &files)?;
     check_sources(home, root, targets, settings.into_iter().chain(files).collect())?;
-    Ok(imports)
+    Ok((imports, destinations))
 }
 
 // Follow both existing files and pending replacements, including indirect
@@ -562,11 +572,12 @@ fn check_imports(
 ) -> Result<()> {
     let mut visited = BTreeSet::new();
     while let Some(path) = pending.pop_first() {
-        if !visited.insert(path.clone()) {
+        let resolved = resolve_reader(&path, &mut 40)?;
+        let parent = resolve_reader(path.parent().context("Invalid import origin")?, &mut 40)?;
+        if !visited.insert((resolved.clone(), parent)) {
             continue;
         }
         ensure!(visited.len() <= 512, "Too many context imports");
-        let resolved = resolve_reader(&path, &mut 40)?;
         let mut bodies = Vec::new();
         if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
             let mut bytes = Vec::new();
@@ -878,7 +889,7 @@ fn check_dedicated(path: &Path, common: &str) -> Result<()> {
 }
 
 fn merge(old: &[u8], body: &str) -> Result<Vec<u8>> {
-    let block = format!("{START}\n{body}\n{END}");
+    let block = format!("{START}\n{body}\n\n{END}");
     if let Some((start, end)) = bounds(old)? {
         check_unmanaged(old, start, end, body)?;
         let (prefix, rest) = old.split_at(start);
@@ -899,6 +910,9 @@ fn merge(old: &[u8], body: &str) -> Result<Vec<u8>> {
     if !old.is_empty() && !old.ends_with(b"\n") {
         bytes.push(b'\n');
     }
+    if !bytes.is_empty() && !bytes.ends_with(b"\n\n") {
+        bytes.push(b'\n');
+    }
     bytes.extend_from_slice(block.as_bytes());
     bytes.push(b'\n');
     bounds(&bytes)?;
@@ -911,15 +925,17 @@ struct Change {
     next: Snapshot,
 }
 
-fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<Option<Change>> {
-    let old = snapshot(&target.path)?;
-    let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
-    let mode = old.as_ref().map_or(0o600, |s| s.mode);
-    let mut private = private_rules(root, target.agent)?;
-    if target.agent == "claude-code"
-        && overlaps(&target.path, &resolve_reader(&home.join(".claude/CLAUDE.md"), &mut 40)?)
-        && !private.is_empty()
+fn check_claude_fallback(home: &Path, target: &Target, common: &[String]) -> Result<()> {
     {
+        let guard = target.path.with_file_name("AGENTS.md");
+        ensure!(
+            snapshot(&guard)?.is_some_and(|s| std::str::from_utf8(&s.bytes)
+                .is_ok_and(|text| text.trim() == "Use shared instructions only."
+                    || common.first().is_some_and(|public| text.trim() == public.trim()))),
+            "Create a shared AGENTS.md beside CLAUDE.md to prevent local OpenCode fallback"
+        );
+    }
+    if overlaps(&target.path, &resolve_reader(&home.join(".claude/CLAUDE.md"), &mut 40)?) {
         for native in BTreeSet::from([
             agent_paths::opencode_config_dir(home).join("AGENTS.md"),
             default_opencode(home),
@@ -927,6 +943,17 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
             ensure!(snapshot(&home_path(home,native))?.is_some_and(|s|!s.bytes.iter().all(u8::is_ascii_whitespace)),
               "Create native OpenCode instructions for both active and default profiles before syncing Claude private rules");
         }
+    }
+    Ok(())
+}
+
+fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<Option<Change>> {
+    let old = snapshot(&target.path)?;
+    let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
+    let mode = old.as_ref().map_or(0o600, |s| s.mode);
+    let mut private = private_rules(root, target.agent)?;
+    if target.agent == "claude-code" && !private.is_empty() {
+        check_claude_fallback(home, &target, common)?;
     }
     if target.agent == "gemini" {
         ensure!(
@@ -945,8 +972,10 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
     if pieces.is_empty() && bounds(bytes)?.is_none() {
         return Ok(None);
     }
+    let merged = merge(bytes, &pieces.join("\n\n"))?;
+    ensure!(merged.len() <= 4_194_304, "Context import too large");
     let next = Snapshot {
-        bytes: merge(bytes, &pieces.join("\n\n"))?,
+        bytes: merged,
         mode,
         label: old.as_ref().and_then(|s| s.label.clone()),
         owner: old.as_ref().and_then(|s| s.owner),
@@ -1168,8 +1197,9 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
     for target in &mut selected {
         target.path = home_path(&home, target.path.clone());
     }
-    let imports = check_paths(&home, &root_dir, &selected, &discovery).context("Checking paths")?;
-    let destinations = selected.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
+    let (imports, destinations) =
+        check_paths(&home, &root_dir, &selected, &discovery).context("Checking paths")?;
+
     for target in selected {
         let agent = target.agent;
         if let Some(change) = plan(&home, &root_dir, target, &common)
@@ -1190,6 +1220,34 @@ pub fn sync(args: &SyncContextArgs) -> Result<SyncReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalized_import_cycle_terminates() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        fs::create_dir(home.join("alias"))?;
+        let file = home.join("loop.md");
+        fs::write(&file, "@alias/../loop.md")?;
+        check_imports(&home, BTreeSet::from([file]), &[], &[])
+    }
+
+    #[test]
+    fn oversized_context_fails_before_writing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        let target = Target { agent: "gemini", path: home.join("GEMINI.md"), common: true };
+        ensure!(plan(&home, &home, target, &["x".repeat(4_194_304)]).is_err());
+        ensure!(!home.join("GEMINI.md").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn html_endings_allow_idempotent_sync() -> Result<()> {
+        let body = "<details>\nsummary\n</details>";
+        let updated = merge(b"<div>Existing</div>", body)?;
+        ensure!(updated == merge(&updated, body)?);
+        Ok(())
+    }
 
     #[test]
     fn multiline_headings_keep_word_boundaries() {

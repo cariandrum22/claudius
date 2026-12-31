@@ -605,7 +605,11 @@ the file is shared. Before adding Claude-only rules to the default Claude file,
 run `claudius context sync --global --agent opencode` and keep its native
 instruction file in place for both the active profile and the default XDG
 location. Without it, OpenCode can read Claude instructions
-as a fallback. Sync checks local OpenCode instruction paths from global and
+as a fallback. OpenCode also looks for instructions in the working directory.
+For Claude-only rules, keep a regular `AGENTS.md` beside `CLAUDE.md` containing
+only the public rules in manifest order or the single line
+`Use shared instructions only.`. Sync never creates this file.
+Sync checks local OpenCode instruction paths from global and
 workspace settings. Wildcards and dynamic instruction expressions cannot
 be bounded reliably and stop cross-agent sync. Keep private sources available: if a previously managed
 private rule disappears, sync stops. Review its marked entry locally before
@@ -625,7 +629,7 @@ ambiguous paths that differ only in ASCII letter case. Sync checks local
 `@` imports in existing and proposed instructions recursively. It treats
 possible references conservatively, including examples in Markdown. Dynamic
 references, imports of sync targets and unverifiable external imports stop
-sync. The traversal is limited to 512 files and 4 MiB per existing file.
+sync. The traversal is limited to 512 files and 4 MiB per existing or proposed file.
 
 Use `--backup` to keep a protected `.claudius-context-*.bak` beside each
 changed existing file. Sync prepares all replacements first, then renames
