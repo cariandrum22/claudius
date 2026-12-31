@@ -600,6 +600,9 @@ and build inputs. Use mode 0700 for private directories and 0600 for their files
 Put Markdown files in `shared/` only for instructions intended for every agent,
 or use `claude-code/`, `codex/`, `antigravity/` or `opencode/` for one target.
 Shared rules follow public rules, then agent rules, each group sorted by filename.
+Run sync from a workspace outside the destination directories and their
+ancestors. Sync refuses scoped private output below the working directory
+because descendant instruction files can refer to the same path.
 The same name restrictions apply. The CLI rejects `gemini/` private rules because
 the file is shared. Before adding Claude-only rules to the default Claude file,
 run `claudius context sync --global --agent opencode` and keep its native

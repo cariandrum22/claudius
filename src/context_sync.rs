@@ -560,7 +560,7 @@ fn claude_rules(
             if metadata(&dest)?.is_some_and(|m| m.is_dir()) {
                 dirs.insert(path);
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-                readers.push(("claude-code", path));
+                readers.push(("workspace", path));
             } else if metadata(&path)?.is_some_and(|m| m.is_symlink()) {
                 settings.insert(path);
             }
@@ -602,6 +602,7 @@ fn check_paths(
         .into_iter()
         .chain(codex_paths(home, &mut settings)?)
         .chain(claude_rules(home, &mut settings)?)
+        .chain([("workspace", agent_paths::claude_code_managed_dir().join("CLAUDE.md"))])
         .chain(workspace.into_iter().map(|p| ("workspace", p)))
         .chain(extra.into_iter().map(|path| ("gemini", path)))
     {
@@ -610,10 +611,12 @@ fn check_paths(
             !overlaps(&resolved, &root.join("rules.private")),
             "Reader overlaps private sources"
         );
-        protected.extend([file.clone(), resolved.clone()]);
         imports.insert(file.clone());
-        if reader != "opencode" {
-            foreign.extend([file.clone(), resolved.clone()]);
+        if reader != "workspace" {
+            protected.extend([file.clone(), resolved.clone()]);
+            if reader != "opencode" {
+                foreign.extend([file.clone(), resolved.clone()]);
+            }
         }
         for target in targets {
             if reader != target.agent {
@@ -651,7 +654,12 @@ fn check_imports(
         let mut bodies = Vec::new();
         if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
             let mut bytes = Vec::new();
-            open_regular(&resolved)?.take(4_194_305).read_to_end(&mut bytes)?;
+            let file = open_regular(&resolved)?;
+            ensure!(
+                file.metadata()?.nlink() == 1 || resolved.starts_with("/nix/store"),
+                "Unsafe import link count"
+            );
+            file.take(4_194_305).read_to_end(&mut bytes)?;
             ensure!(bytes.len() <= 4_194_304, "Context import too large");
             bodies.push(bytes);
         }
@@ -676,11 +684,10 @@ fn collect_imports(
     targets: &[PathBuf],
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    for token in body.split('@').skip(1) {
-        let raw = token.split_whitespace().next().unwrap_or_default();
-        if raw.is_empty() || !token.starts_with(raw) {
-            continue;
-        }
+    for raw in body
+        .split_whitespace()
+        .filter_map(|token| token.split_once('@').map(|(_, path)| path))
+    {
         let trimmed = raw
             .trim_matches(['"', '\'', '<', '>', '(', ')', '[', ']', '\x60', ',', ';', ':'])
             .trim_end_matches('.');
@@ -701,11 +708,11 @@ fn collect_imports(
                     "Context import overlaps a sync target"
                 );
             }
+            ensure!(
+                resolved.starts_with(home) || resolved.starts_with(resolve_reader(base, &mut 40)?),
+                "External context import cannot be verified"
+            );
             if metadata(&resolved)?.is_some_and(|m| m.is_file()) {
-                ensure!(
-                    resolved.starts_with(home) || resolved.starts_with(base),
-                    "External context import cannot be verified"
-                );
                 pending.insert(file);
             }
         }
@@ -1025,6 +1032,12 @@ fn plan(home: &Path, root: &Path, target: Target, common: &[String]) -> Result<O
     let bytes = old.as_ref().map_or(&[][..], |s| s.bytes.as_slice());
     let mode = old.as_ref().map_or(0o600, |s| s.mode);
     let mut private = private_rules(root, target.agent)?;
+    if !private.is_empty() {
+        ensure!(
+            !overlaps(&std::env::current_dir()?, &target.path),
+            "Cannot isolate scoped private rules below the current working directory"
+        );
+    }
     if target.agent == "claude-code" && !private.is_empty() {
         check_claude_fallback(home, &target, common)?;
     }

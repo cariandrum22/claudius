@@ -495,6 +495,57 @@ mod tests {
     }
 
     #[test]
+    fn descendant_alias_and_managed_policy_import_block_private_writes() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "codex")?;
+        let child = home.join("workspace/child");
+        fs::create_dir(&child)?;
+        symlink("AGENTS.md", child.join("GEMINI.md"))?;
+        sync(home, "codex").env("CODEX_HOME", &child).assert().code(2);
+        ensure!(!child.join("AGENTS.md").exists());
+        let policy = home.join("managed");
+        fs::create_dir(&policy)?;
+        fs::write(policy.join("CLAUDE.md"), "@~/.codex/AGENTS.md")?;
+        sync(home, "codex")
+            .env("CLAUDIUS_CLAUDE_CODE_MANAGED_DIR", &policy)
+            .assert()
+            .code(2);
+        Ok(())
+    }
+
+    #[test]
+    fn reject_unverifiable_imports_before_first_sync() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let source = overlay(home, "codex")?;
+        let rule = home.join(".config/claudius/rules/first.md");
+        fs::create_dir(home.join(".gemini"))?;
+        symlink(&source, home.join(".gemini/private@copy.md"))?;
+        fs::hard_link(&source, home.join(".gemini/link.md"))?;
+        for name in ["./private@copy.md", "./link.md", "/tmp/claudius-missing-context.md"] {
+            fs::write(&rule, format!("@{name}"))?;
+            sync(home, "gemini").assert().code(2);
+            ensure!(!home.join(".gemini/GEMINI.md").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_workspace_imports_are_traversed() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let ws = home.join("workspace");
+        fs::write(ws.join("CLAUDE.md"), "@AGENTS.md")?;
+        fs::write(ws.join("AGENTS.md"), "shared")?;
+        fs::write(ws.join("opencode.json"), r#"{"instructions":["AGENTS.md"]}"#)?;
+        sync(home, "all").assert().success();
+        fs::write(ws.join("AGENTS.md"), "@~/.codex/AGENTS.md")?;
+        sync(home, "all").assert().code(2);
+        Ok(())
+    }
+
+    #[test]
     fn literal_import_keeps_trailing_punctuation() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
