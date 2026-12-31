@@ -441,7 +441,10 @@ fn init_auxiliary_source_directories(config_dir: &Path, force: bool) -> Result<(
 
 /// Initialize context files in project directory based on config
 fn init_context_files(target_dir: &Path, default_context: Option<&str>, force: bool) -> Result<()> {
-    use std::os::unix::fs as unix_fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as symlink_file;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file;
 
     // Determine which file is the default context
     let (primary_file, secondary_file) = match default_context {
@@ -494,7 +497,7 @@ fn init_context_files(target_dir: &Path, default_context: Option<&str>, force: b
     info!("Created {}", primary_file);
 
     // Create symlink from secondary to primary
-    unix_fs::symlink(&primary_path, &secondary_path).with_context(|| {
+    symlink_file(&primary_path, &secondary_path).with_context(|| {
         format!("Failed to create symlink from {secondary_file} to {primary_file}")
     })?;
     info!("Created symlink: {} -> {}", secondary_file, primary_file);
@@ -761,7 +764,10 @@ mod tests {
 
     #[test]
     fn test_init_context_files_respects_symlinks() {
-        use std::os::unix::fs as unix_fs;
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_file;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file;
 
         let temp_dir = TempDir::new().expect("Failed to create temp directory");
         let target_dir = temp_dir.path().join("project");
@@ -774,7 +780,7 @@ mod tests {
 
         // Create AGENTS.md as symlink to CLAUDE.md
         let agents_md = target_dir.join("AGENTS.md");
-        unix_fs::symlink(&claude_md, &agents_md).expect("Failed to create symlink");
+        symlink_file(&claude_md, &agents_md).expect("Failed to create symlink");
 
         // Run init_context_files with force=true (to bypass prompts)
         init_context_files(&target_dir, None, true).expect("init_context_files should succeed");

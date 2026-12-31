@@ -37,7 +37,18 @@ fn main() -> Result<()> {
         cli.command.as_ref(),
         Some(cli::Commands::Config(cli::ConfigCommands::Validate(_)))
     );
-    let app_config = load_and_log_config(log_app_config_warnings)?;
+    let app_config = match load_and_log_config(log_app_config_warnings) {
+        Err(_)
+            if matches!(
+                cli.command,
+                Some(cli::Commands::Context(cli::ContextCommands::Sync(_)))
+            ) =>
+        {
+            eprintln!("Context sync failed: cannot load config.toml");
+            std::process::exit(2)
+        },
+        result => result?,
+    };
 
     if cli.list_commands {
         print_available_commands();
@@ -131,6 +142,7 @@ fn dispatch_command(command: cli::Commands, app_config: Option<&AppConfig>) -> R
             cli::SkillsCommands::Render(args) => run_render_skills(&args, app_config),
         },
         cli::Commands::Context(subcommand) => match subcommand {
+            cli::ContextCommands::Sync(args) => run_context_sync(&args),
             cli::ContextCommands::Append(args) => run_append_context(
                 args.rule,
                 args.path,
@@ -1949,4 +1961,28 @@ fn run_install_context(
     println!("Successfully installed {} rule(s) to {}", copied_rules.len(), rules_dir.display());
 
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_context_sync(args: &cli::SyncContextArgs) -> Result<()> {
+    let report = claudius::context_sync::sync(args).unwrap_or_else(|err| {
+        eprintln!("Context sync failed: {err:#}");
+        std::process::exit(2)
+    });
+    let preview = args.check || args.dry_run;
+    for path in report.recovery {
+        eprintln!("Retained displaced file at {}", path.display());
+    }
+    for agent in &report.agents {
+        println!("{agent}: {}", if preview { "pending" } else { "updated" });
+    }
+    println!("{}={}", if preview { "pending" } else { "changed" }, report.agents.len());
+    anyhow::ensure!(!args.check || report.agents.is_empty(), "Global context drift detected");
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_context_sync(_args: &cli::SyncContextArgs) -> Result<()> {
+    eprintln!("Global context sync is supported only on Linux and macOS");
+    std::process::exit(2)
 }
