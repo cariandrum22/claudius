@@ -74,9 +74,7 @@ mod tests {
         let dir = setup()?;
         let home = dir.path();
         let root = home.join(".config/claudius");
-        let private = root.join("rules.private/codex");
-        fs::create_dir_all(&private)?;
-        let source = private.join("local.md");
+        let source = overlay(home, "codex")?;
         fs::write(&source, "restricted sample")?;
         sync(home, "codex").env("CODEX_HOME", home.join(".gemini")).assert().code(2);
         fs::remove_file(root.join("rules/first.md"))?;
@@ -130,9 +128,7 @@ mod tests {
     fn private_rules_are_scoped_and_missing_inputs_are_not_pruned() -> Result<()> {
         let dir = writable_fixture!();
         let home = dir.path();
-        let root = home.join(".config/claudius/rules.private/codex");
-        fs::create_dir_all(&root)?;
-        let source = root.join("local.md");
+        let source = overlay(home, "codex")?;
         fs::write(&source, "private sample")?;
         let target = home.join(".codex/AGENTS.md");
         sync(home, "all")
@@ -168,10 +164,8 @@ mod tests {
         let home = dir.path();
         fs::create_dir(home.join(".gemini"))?;
         fs::write(home.join(".gemini/settings.json"), r#"{"context":{"fileName":["AGENTS.md"]}}"#)?;
-        let private = home.join(".config/claudius/rules.private");
         for scope in ["shared", "antigravity"] {
-            fs::create_dir_all(private.join(scope))?;
-            fs::write(private.join(scope).join("local.md"), format!("{scope} sample"))?;
+            fs::write(overlay(home, scope)?, format!("{scope} sample"))?;
         }
         sync(home, "all").assert().success();
         let shared = fs::read_to_string(home.join(".gemini/GEMINI.md"))?;
@@ -183,8 +177,7 @@ mod tests {
                 && !scoped.contains("# First")
                 && !scoped.contains("shared sample")
         );
-        fs::create_dir(private.join("gemini"))?;
-        fs::write(private.join("gemini/local.md"), "restricted sample")?;
+        fs::write(overlay(home, "gemini")?, "restricted sample")?;
         sync(home, "all")
             .arg("--check")
             .assert()
@@ -207,9 +200,7 @@ mod tests {
         sync(home, "codex").assert().success();
         ensure!(fs::read_to_string(&target)?.starts_with("handwritten\n\n<!--"));
         ensure!(fs::metadata(&target)?.permissions().mode() & 0o777 == 0o644);
-        let private = home.join(".config/claudius/rules.private/codex");
-        fs::create_dir_all(&private)?;
-        fs::write(private.join("local.md"), "restricted sample")?;
+        fs::write(overlay(home, "codex")?, "restricted sample")?;
         sync(home, "codex").assert().code(2);
         ensure!(!fs::read_to_string(target)?.contains("restricted sample"));
         Ok(())
@@ -220,7 +211,46 @@ mod tests {
         fs::create_dir_all(&dir)?;
         let file = dir.join("first.md");
         fs::write(&file, "scoped instruction")?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(
+            home.join(".config/claudius/rules.private"),
+            fs::Permissions::from_mode(0o700),
+        )?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
         Ok(file)
+    }
+
+    #[test]
+    fn reject_public_private_sources_without_showing_contents() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        let file = overlay(home, "codex")?;
+        let private = home.join(".config/claudius/rules.private");
+        for path in [file, private.join("codex"), private] {
+            let mode = fs::metadata(&path)?.permissions();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode.mode() | 0o044))?;
+            sync(home, "codex")
+                .assert()
+                .code(2)
+                .stderr(predicate::str::contains("scoped instruction").not());
+            fs::set_permissions(path, mode)?;
+        }
+        ensure!(!home.join(".codex").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_ambiguous_gemini_parent_import() -> Result<()> {
+        let dir = writable_fixture!();
+        let home = dir.path();
+        overlay(home, "antigravity")?;
+        fs::create_dir_all(home.join("safe/child"))?;
+        fs::create_dir(home.join(".gemini"))?;
+        symlink(home.join("safe/child"), home.join(".gemini/alias"))?;
+        fs::write(home.join(".gemini/GEMINI.md"), "@./alias/../config/AGENTS.md")?;
+        sync(home, "antigravity").assert().code(2);
+        ensure!(!home.join(".gemini/config/AGENTS.md").exists());
+        Ok(())
     }
 
     #[test]

@@ -604,6 +604,9 @@ to shared discovery.
 
 **Private rules.** Keep `rules.private/` beside `rules/`, outside version control
 and build inputs. Use mode 0700 for private directories and 0600 for their files.
+Sync rejects group or other access on private input directories and files.
+It also rejects paths where resolving symlinks before or after `..` changes
+the destination.
 Put Markdown files in `shared/` only for instructions intended for every agent,
 or use `claude-code/`, `codex/`, `antigravity/` or `opencode/` for one target.
 Shared rules follow public rules, then agent rules, each group sorted by filename.

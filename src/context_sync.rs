@@ -71,10 +71,27 @@ fn validate_scopes(private: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_rule(path: &Path) -> Result<String> {
+fn check_private_access(file: &fs::File, path: &Path) -> Result<()> {
+    // The lowest six Unix permission bits grant group and other access.
+    ensure!(
+        file.metadata()?.mode().trailing_zeros() >= 6,
+        "Private source {} must restrict access to its owner (0700 directories, 0600 files)",
+        path.display()
+    );
+    check_access(file, path)?;
+    Ok(())
+}
+
+fn read_rule(path: &Path, private: bool) -> Result<String> {
     let file = open_regular(path)?;
     let meta = file.metadata()?;
-    ensure!(meta.nlink() == 1 || path.starts_with("/nix/store"), "Unsafe rule link count");
+    if private {
+        check_private_access(&file, path)?;
+    }
+    ensure!(
+        meta.nlink() == 1 || (!private && path.starts_with("/nix/store")),
+        "Unsafe rule link count"
+    );
     let body = String::from_utf8(bounded(file)?)?;
     ensure!(
         !body.trim().is_empty() && !body.contains("claudius:managed:") && !body.contains(PRIVATE),
@@ -115,7 +132,8 @@ fn public_rules(root: &Path) -> Result<String> {
                 && (path.starts_with("/nix/store") || path.starts_with(&public)),
             "Unsafe public rule path or hard link"
         );
-        let body = read_rule(&path).with_context(|| format!("Cannot load public rule {name}"))?;
+        let body =
+            read_rule(&path, false).with_context(|| format!("Cannot load public rule {name}"))?;
         total = total.saturating_add(body.len());
         ensure!(total <= MAX_BYTES, "Public rules too large");
         rules.push(body);
@@ -138,6 +156,7 @@ fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
     for path in [&dir, &dir.join(scope)] {
         let Some(meta) = metadata(path)? else { return Ok(rules) };
         ensure!(meta.is_dir(), "Unsafe private rule directory");
+        check_private_access(&pin(path, false)?, path)?;
     }
     let mut paths = fs::read_dir(dir.join(scope))?
         .map(|e| e.map(|item| item.path()))
@@ -154,7 +173,7 @@ fn private_rules(root: &Path, scope: &str) -> Result<Vec<String>> {
             id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
             "Invalid private rule name"
         );
-        let body = format!("{PRIVATE}{scope}/{id} -->\n{}", read_rule(&path)?);
+        let body = format!("{PRIVATE}{scope}/{id} -->\n{}", read_rule(&path, true)?);
         total = total.saturating_add(body.len());
         ensure!(total <= MAX_BYTES, "Private rules too large");
         rules.push(body);
@@ -224,6 +243,25 @@ fn agent_dir(home: &Path, key: &str, default: &str) -> PathBuf {
 // reader links to an instruction file that will only exist after staging.
 fn resolve_reader(path: &Path, budget: &mut usize) -> Result<PathBuf> {
     ensure!(path.is_absolute(), "Expected an absolute discovery path");
+    let physical = follow_links(path, budget)?;
+    if path.components().any(|c| c == Component::ParentDir) {
+        let mut lexical = PathBuf::new();
+        for component in path.components() {
+            if component == Component::ParentDir {
+                lexical.pop();
+            } else {
+                lexical.push(component);
+            }
+        }
+        ensure!(
+            physical == follow_links(&lexical, &mut 40)?,
+            "Ambiguous context path through symlink and parent directory"
+        );
+    }
+    Ok(physical)
+}
+
+fn follow_links(path: &Path, budget: &mut usize) -> Result<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {
@@ -236,7 +274,7 @@ fn resolve_reader(path: &Path, budget: &mut usize) -> Result<PathBuf> {
                     *budget = budget.checked_sub(1).context("Too many discovery links")?;
                     let link = fs::read_link(&resolved)?;
                     resolved.pop();
-                    resolved = resolve_reader(&resolved.join(link), budget)?;
+                    resolved = follow_links(&resolved.join(link), budget)?;
                 }
             },
             _ => resolved.push(component),
