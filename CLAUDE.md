@@ -869,6 +869,9 @@ claudius/
 
 ## Release Tracking
 
+GPG-sign every commit and release tag. Verify the signatures locally and
+on GitHub before publishing a release.
+
 Release history and user-facing feature deltas live in [CHANGELOG.md](./CHANGELOG.md)
 and GitHub Releases. Keep this file focused on architecture, contributor
 workflow, and implementation detail rather than duplicating version-specific
