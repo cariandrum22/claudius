@@ -211,9 +211,17 @@ subcommands.
 Run `claudius config init` from the project that should receive instructions.
 It creates missing source files in `$XDG_CONFIG_HOME/claudius` (default
 `~/.config/claudius`) and initializes a pair of files in the **current directory**.
-The default is an empty `CLAUDE.md` with `AGENTS.md` linked to it.
-The default agent or context filename can change the pair. If either file
-exists, answer **No** to preserve both.
+Initialization selects a primary filename from `[default].context-file`
+or, when omitted, the default agent. It creates an empty primary file and
+a link to it. If either file exists, answer **No** to preserve both.
+
+| Selected filename                         | Primary file | Symlink     |
+| ----------------------------------------- | ------------ | ----------- |
+| `AGENTS.md`                               | `AGENTS.md`  | `CLAUDE.md` |
+| `GEMINI.md`                               | `GEMINI.md`  | `AGENTS.md` |
+| `CLAUDE.md`, any other name or no default | `CLAUDE.md`  | `AGENTS.md` |
+
+Custom filenames fall back to the last row during initialization.
 
 **Back up your files before using `--force`.** `claudius config init --force` resets the source templates and
 deletes and recreates entire directories, including custom files in `skills/`,
@@ -244,9 +252,19 @@ This creates:
 
 ### `claudius config sync`
 
-Sync one agent per invocation. `--agent` takes precedence over `[default].agent`
-in `config.toml`. Without either, Claudius uses `claude` (legacy Claude Desktop).
-Choose `--agent claude-code` for Claude Code settings.
+Use `--agent` to select one agent, overriding `[default].agent` in `config.toml`.
+With neither set, the destination depends on the mode.
+
+- Project-local sync defaults to `claude` (legacy Claude Desktop).
+- Plain `config sync --global` syncs **all agents detected from source settings**.
+  Detection covers Claude Desktop, Codex, Gemini, OpenCode and Antigravity.
+  For Claude Code settings, select `--agent claude-code` or configure that default.
+- Custom source or target paths (including `CLAUDIUS_CONFIG` and
+  `TARGET_CONFIG_PATH`), Claude Code scopes and agent-specific system options
+  bypass multi-agent detection. Choose the matching agent for those options.
+
+Preview the selected targets with `--dry-run` before applying changes.
+
 When present, Claudius also syncs Gemini custom commands, Gemini custom agents, Claude Code subagents, and Antigravity custom agents.
 Claude Desktop sync is retained as a legacy / best-effort path for JSON-based workflows. Claudius does not manage Claude Desktop Extensions or Connectors.
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
@@ -331,8 +349,8 @@ there with `--prune`, because they share a managed-files manifest.
 # Basic sync to project-local files
 claudius config sync
 
-# Sync to global configuration
-claudius config sync --global
+# Preview global targets, including all detected agents when no default is set
+claudius config sync --global --dry-run
 
 # Preview changes without writing
 claudius config sync --dry-run
@@ -965,7 +983,7 @@ Configure Claudius application settings:
 # Default agent configuration (optional)
 [default]
 agent = "claude-code"  # also codex, antigravity, opencode, gemini (deprecated), claude (legacy)
-context-file = "CLAUDE.md"  # optional custom filename
+context-file = "CLAUDE.md"  # config init recognizes CLAUDE.md, AGENTS.md and GEMINI.md
 
 # Secret Manager Configuration (optional)
 [secret-manager]

@@ -215,7 +215,11 @@ Creates default:
 
 ### `claudius config sync`
 
-Choose a target with `--agent`. Otherwise Claudius uses `[default].agent` from `config.toml`, falling back to legacy `claude`.
+An explicit `--agent` overrides `[default].agent` in `config.toml`. With neither
+set, project-local sync defaults to legacy `claude`. Plain `config sync --global`
+syncs all agents detected from source settings. Custom paths, scopes and
+agent-specific system options bypass detection. Select `--agent claude-code`
+for Claude Code settings. See [target selection](README.md#claudius-config-sync).
 
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
 Claude Code and Gemini compatibility, but Claudius emits migration warnings during sync and
@@ -541,7 +545,7 @@ Claudius supports its own configuration file at `$XDG_CONFIG_HOME/claudius/confi
 # Default agent configuration (optional)
 [default]
 agent = "claude"  # or "claude-code" or "codex" or "antigravity" or "opencode" or "gemini" (deprecated)
-context-file = "CLAUDE.md"  # optional custom filename
+context-file = "CLAUDE.md"  # config init recognizes CLAUDE.md, AGENTS.md and GEMINI.md
 
 # Secret Manager Configuration (optional)
 [secret-manager]

@@ -126,7 +126,8 @@ pub enum ConfigCommands {
 
 Existing source files are kept by default. This also initializes project instructions
 in the current directory (normally CLAUDE.md and an AGENTS.md symlink). Decline
-the overwrite prompt to keep the existing instructions.
+the overwrite prompt to keep the existing instructions. Initialization recognizes
+CLAUDE.md, AGENTS.md and GEMINI.md. Other filenames fall back to CLAUDE.md.
 
 Back up both locations before using --force. It resets source files, deletes and
 recreates skills/, rules/, commands/gemini/ and the listed agent directories,
@@ -141,9 +142,11 @@ Examples:
     Init(InitArgs),
 
     /// Synchronize configurations to project or global targets
-    #[command(
-        long_about = "Synchronize one agent. --agent overrides [default].agent in config.toml.
-The fallback is claude (legacy Claude Desktop).
+    #[command(long_about = "Use --agent to override [default].agent in config.toml.
+With neither set, project-local sync defaults to claude (legacy Claude Desktop).
+Plain --global syncs all agents detected from source settings. Custom paths,
+scope and agent-specific system flags bypass detection. Select --agent claude-code
+for Claude Code settings. Preview the selected targets with --dry-run.
 
 This command:
   1. Reads mcpServers.json for MCP server definitions
@@ -205,8 +208,7 @@ Examples:
   claudius config sync --dry-run
 
   # Create backup before syncing
-  claudius config sync --backup"
-    )]
+  claudius config sync --backup")]
     Sync(ConfigSyncArgs),
 
     /// Validate configuration source files without writing anything
@@ -459,7 +461,7 @@ Examples:
   CLAUDIUS_SECRET_API_KEY=op://vault/item/field claudius secrets run -- npm start
 
   # Run an interactive command
-  CLAUDIUS_SECRET_DB_PASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
+  CLAUDIUS_SECRET_PGPASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
 
   # Run a long-running process
   CLAUDIUS_SECRET_TOKEN=op://vault/tokens/github claudius secrets run -- ./server.sh
