@@ -1,27 +1,11 @@
-# Claudius - Claude Configuration Management Tool
+# Claudius - AI agent configuration management
 
 ## Overview
 
-`claudius` is a comprehensive configuration management tool for Claude Desktop/CLI that enables developers to maintain, version control, and share their Claude configurations across projects and teams.
-
-### Why Claudius?
-
-#### Problems Solved
-
-- **Configuration Loss**: Claude configurations are frequently lost during updates
-- **Manual Management**: Tedious process to restore settings manually
-- **Project Isolation**: Difficult to maintain different configurations per project
-- **Team Inconsistency**: No easy way to share configurations across teams
-- **No Backup Strategy**: No built-in way to backup and restore configurations
-
-#### Solution
-
-Claudius provides a structured approach to Claude configuration management:
-
-- Separate configuration files for different aspects (servers, settings, skills)
-- Clear separation between global and project-local configurations
-- Version-controllable text files
-- Simple CLI commands for synchronization
+Claudius manages MCP servers, settings, skills and instructions for Claude Code,
+Codex, OpenCode v2 and Antigravity CLI. Gemini CLI is deprecated. Claude Desktop
+retains legacy MCP support. See the [support matrix](README.md#support-matrix)
+for the files each agent uses.
 
 ## Quick Start
 
@@ -39,17 +23,15 @@ claudius --list-commands
 ### Basic Usage
 
 ```bash
-# Initialize configuration
+# Initialize sources and project instructions. Decline overwrites to keep existing files.
 claudius config init
 
-# Sync configurations (project-local)
-claudius config sync
+# Preview project and global settings for Claude Code
+claudius config sync --agent claude-code --dry-run
+claudius config sync --global --agent claude-code --dry-run
 
-# Sync to global configuration
-claudius config sync --global
-
-# Add template to CLAUDE.md
-claudius context append security
+# Append the example rule created by config init
+claudius context append example
 ```
 
 ## Features
@@ -58,9 +40,9 @@ claudius context append security
 
 - **MCP Server Configurations**: Define and manage Model Context Protocol servers
 - **Claude Settings**: Manage API keys, environment variables, permissions, and other Claude settings
-- **Skills**: Create and distribute Claude Code skills
-- **Project Instructions**: Define project-specific instructions via CLAUDE.md
-- **Secret Management**: Integrate with 1Password and HashiCorp Vault for secure credential handling
+- **Skills**: Render and publish shared skills with agent-specific overlays
+- **Instructions**: Manage local and global CLAUDE.md, AGENTS.md and GEMINI.md files
+- **Secret Management**: Resolve 1Password references with `claudius secrets run`. Vault is unimplemented.
 
 ### 2. Multi-Project Support
 
@@ -70,7 +52,7 @@ claudius context append security
 
 ### 3. Team Collaboration
 
-- **Version Control**: All configuration files are JSON/Markdown, perfect for Git
+- **Version Control**: Share reviewed public sources only. Keep credentials and `rules.private/` out of Git and build inputs.
 - **Configuration Sharing**: Share MCP servers, skills, and rules across teams
 - **Consistent Environments**: Ensure all team members use the same Claude configuration
 
@@ -88,6 +70,8 @@ claudius context append security
 ```text
 $XDG_CONFIG_HOME/claudius/     # or ~/.config/claudius/
 ├── config.toml                # Claudius app configuration (optional)
+├── global_context.toml        # Ordered list of public rules for context sync (optional)
+├── rules.private/             # Local private rules for context sync (optional)
 ├── mcpServers.json            # MCP server definitions
 ├── claude.settings.json       # Claude / Claude Code settings (optional)
 ├── codex.settings.toml        # Codex settings (optional)
@@ -102,7 +86,8 @@ $XDG_CONFIG_HOME/claudius/     # or ~/.config/claudius/
 │   └── gemini/                # Gemini custom commands (*.toml)
 ├── agents/
 │   ├── gemini/                # Gemini custom agents (*.md)
-│   └── claude-code/           # Claude Code subagents (*.md)
+│   ├── claude-code/           # Claude Code subagents (*.md)
+│   └── antigravity/           # Antigravity custom agents (*.md)
 ├── skills/                    # Skills (shared + agent-specific)
 │   ├── <skill>/               # Shared skill
 │   │   ├── skill.yaml         # Canonical metadata (preferred)
@@ -131,8 +116,6 @@ Project Directory (default):
 │   ├── settings.json          # Project-local Claude Code settings (when using --agent claude-code)
 │   ├── agents/                # Project-local Claude Code subagents
 │   └── skills/                # Project-local skills (Claude)
-├── .agents/
-│   └── skills/                # Project-local skills (Codex, default)
 ├── .codex/
 │   └── skills/                # Project-local Codex compatibility skills (optional)
 ├── .gemini/
@@ -198,15 +181,16 @@ any time.
 
 ### `claudius config init`
 
-Bootstrap configuration directory with default files.
+Run `claudius config init` from the intended project. This creates missing
+configuration sources and initializes project instructions (by default
+`CLAUDE.md` and an `AGENTS.md` symlink). Answer **No** to keep existing
+project instructions.
 
-```bash
-# Bootstrap configuration (preserves existing)
-claudius config init
-
-# Force bootstrap (overwrites existing)
-claudius config init --force
-```
+**Back up your files first.** `--force` replaces both instruction files without a prompt or
+backup and resets source templates. It recursively deletes and recreates
+`skills/`, `rules/`, `commands/gemini/` and the Gemini, Claude Code and
+Antigravity subdirectories of `agents/`.
+See the [initialization details](README.md#claudius-config-init).
 
 Creates default:
 
@@ -231,7 +215,7 @@ Creates default:
 
 ### `claudius config sync`
 
-Synchronize configurations to target files.
+Choose a target with `--agent`. Otherwise Claudius uses `[default].agent` from `config.toml`, falling back to legacy `claude`.
 
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
 Claude Code and Gemini compatibility, but Claudius emits migration warnings during sync and
@@ -260,8 +244,8 @@ Codex surfaces the same warning via `claudius skills sync --agent codex`.
 - Skills → `~/.claude/skills/` (Claude), `~/.gemini/skills/` (Gemini), `~/.agents/skills/` (Codex, default), `~/.codex/skills/` (Codex compatibility), `~/.config/opencode/skills/` (OpenCode), `~/.gemini/config/skills/` (Antigravity)
 
 ```bash
-# Basic sync (project-local: .mcp.json + .claude/settings.json)
-claudius config sync
+# Claude Code project sync (.mcp.json and .claude/settings.json)
+claudius config sync --agent claude-code
 
 # Sync Claude Desktop global config
 claudius config sync --global --agent claude
@@ -302,6 +286,16 @@ by the vendor.
 claudius config validate
 claudius config validate --agent claude-code --scope project
 claudius config validate --strict
+```
+
+### `claudius config doctor`
+
+Inspect source files, deployment targets and stale managed assets. Use
+`claudius config doctor` for the current project or select an agent and
+global targets explicitly.
+
+```bash
+claudius config doctor --global --agent codex
 ```
 
 ### `claudius config migrate`
@@ -394,14 +388,36 @@ claudius skills render --agent claude-code --output /tmp/claude-skills
 claudius skills render --agent codex --output /tmp/codex-skills --prune
 ```
 
+### `claudius context sync`
+
+On Linux and macOS, manage a marked block of global instructions separately
+from `config sync`. Create `global_context.toml` under the Claudius configuration
+directory. For the bootstrap rule, use `rules = ["example"]`. Both `--global`
+and `--agent` are required. Run from a trusted workspace outside the target
+directories and their ancestors.
+
+```bash
+claudius context sync --global --agent all --dry-run
+claudius context sync --global --agent all --backup
+claudius context sync --global --agent all --check
+```
+
+Sync preserves content outside the markers and existing permissions.
+`--check` returns 0 when current, 1 for drift and 2 on errors. Keep
+`rules.private/` outside version control and build inputs. Use mode 0700
+for private directories and 0600 for files. Gemini and Antigravity share
+instructions, so Gemini-only private rules are rejected. Review the
+[agent paths, isolation checks and recovery procedure](README.md#claudius-context-sync)
+before applying private rules.
+
 ### `claudius context append`
 
 Append instructions or rules to the agent's context file (CLAUDE.md for
 Claude/Claude Code, GEMINI.md for Gemini, AGENTS.md for Codex, OpenCode, and Antigravity).
 
 ```bash
-# Use predefined rule
-claudius context append security
+# Use the bootstrap rule
+claudius context append example
 
 # Specify target directory
 claudius context append testing --path /path/to/project
@@ -430,7 +446,7 @@ This command:
 - Supports subdirectories and preserves directory structure
 
 ```bash
-# Install specific rules
+# Install named rules after creating them under rules/
 claudius context install security testing performance
 
 # Install ALL rules from rules directory (including subdirectories)
@@ -485,24 +501,25 @@ This command enables running any program with secrets automatically resolved fro
 - Running CI/CD scripts with secure variables
 
 ```bash
+# For op:// references, configure [secret-manager] with type = "1password" first.
 # Run with resolved secrets
 CLAUDIUS_SECRET_API_KEY=op://vault/api/key claudius secrets run -- npm start
 
 # Run interactive commands
-CLAUDIUS_SECRET_DB_PASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
+CLAUDIUS_SECRET_PGPASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
 
 # Run long-running processes
 CLAUDIUS_SECRET_TOKEN=op://vault/tokens/github claudius secrets run -- ./server.sh
 
 # Multiple secrets
-export CLAUDIUS_SECRET_AWS_KEY=op://vault/aws/access-key
-export CLAUDIUS_SECRET_AWS_SECRET=op://vault/aws/secret-key
+export CLAUDIUS_SECRET_AWS_ACCESS_KEY_ID=op://vault/aws/access-key
+export CLAUDIUS_SECRET_AWS_SECRET_ACCESS_KEY=op://vault/aws/secret-key
 claudius secrets run -- aws s3 ls
 
 # Nested variable references
 export CLAUDIUS_SECRET_ACCOUNT_ID="12345"
 export CLAUDIUS_SECRET_API_URL='https://api.example.com/$CLAUDIUS_SECRET_ACCOUNT_ID/v1'
-claudius secrets run -- curl $API_URL/users
+claudius secrets run -- sh -c 'curl "$API_URL/users"'
 # Resolves to: https://api.example.com/12345/v1/users
 ```
 
@@ -528,7 +545,7 @@ context-file = "CLAUDE.md"  # optional custom filename
 
 # Secret Manager Configuration (optional)
 [secret-manager]
-type = "1password"  # or "vault"
+type = "1password"
 
 # When using 1Password:
 # - Install 1Password CLI (`op`)
@@ -549,7 +566,7 @@ Environment variables starting with `CLAUDIUS_SECRET_` are processed in three ph
 
 #### Phase 2: Secret Manager Resolution
 
-- If a secret manager is configured, op:// references are resolved
+- With 1Password configured, Claudius resolves op:// references
 - Two syntax options:
   - Bare syntax: `op://vault/item/field` (backward compatible)
   - Delimiter syntax: `{{op://vault/item/field}}` (recommended for URLs)
@@ -635,16 +652,16 @@ Preferred canonical skill definitions use `skills/<skill>/skill.yaml` plus
 
 Legacy passthrough skill definitions stored as `skills/<skill>/SKILL.md` are
 still supported.
-Deployed to `~/.claude/skills/` (Claude) or `~/.gemini/skills/` (Gemini), preserving the
-directory structure. Codex skills default to `~/.agents/skills/`, with optional
-compatibility copies to `~/.codex/skills/`.
+See the [skill targets](README.md#claudius-skills-sync) for global and project paths.
+Codex and Antigravity share the project directory `.agents/skills/` by default.
+Use `--prune` with only one of them in a shared directory.
 Claude Code still honors legacy `~/.claude/commands` slash commands, but skills are
 recommended. Claudius does not currently sync `.claude/commands`, so skills remain the
 cross-agent managed path.
 
 To override a shared skill for a specific agent, you can still place it under
 `~/.config/claudius/skills/<agent>/<skill>/SKILL.md` (agents: claude,
-claude-code, gemini, codex), but this full-directory override path is
+claude-code, gemini, codex, opencode, antigravity), but this full-directory override path is
 deprecated. Prefer canonical target overlays and use `claudius skills migrate`
 to convert supported deprecated overrides automatically.
 
@@ -673,7 +690,7 @@ Template files for CLAUDE.md content. Can contain:
 
 ## Configuration Merge Strategies
 
-1. **MCP Servers**: Complete replacement
+1. **MCP Servers**: Same-name replacement
    - New server definitions override existing ones
    - Servers not in new config remain unchanged
 
@@ -685,7 +702,7 @@ Template files for CLAUDE.md content. Can contain:
 3. **Skills**: File-based sync
    - All skill directories from source are copied
    - Existing skills are overwritten
-   - Removed source files don't delete deployed skills
+   - Use `--prune` to remove previously deployed files that are no longer present in the source
 
 ## System Components
 
@@ -729,101 +746,32 @@ Template files for CLAUDE.md content. Can contain:
 
 Claudius includes built-in profiling capabilities to help identify performance bottlenecks, particularly with secret resolution.
 
-### Recent Performance Improvements
-
-Two major performance improvements have been implemented:
-
-#### 1. Eliminated Duplicate Secret Resolution
-
-A critical issue was fixed where secret resolution was being executed twice:
-
-- **Before**: Secret resolution ran in both `main()` and `run_command_inner()`, taking ~18 seconds total (9s × 2)
-- **After**: Secret resolution runs only once in `main()`, reducing execution time by 50%
-
-#### 2. Parallel Secret Resolution
-
-Implemented parallel processing for independent secret resolutions using Rayon:
-
-- **Before**: Sequential processing took 282ms for 7 op:// references (40ms average per call)
-- **After**: Parallel processing takes 81ms for the same references (11ms average per call)
-- **Result**: ~3.5x speedup in secret resolution phase
-
-The parallel implementation respects DAG dependencies:
-
-- Phase 2 (op:// resolution): Runs in parallel as each variable is independent
-- Phase 3 (variable expansion): Uses DAG to handle inter-variable dependencies
-
-These improvements significantly reduce startup time for the `run` subcommand, especially when using 1Password with multiple secrets.
-
 ### Quick Start
 
+Use synthetic inputs. Profiling logs can include reference names and command
+arguments, so review them before sharing.
+
 ```bash
-# Profile with timing details
-just profile -- run -- echo hello
-
-# Profile with release build (recommended)
-just profile-release -- run -- npm start
-
-# Or manually:
-CLAUDIUS_PROFILE=1 cargo run -- run -- your-command
+just profile -- secrets run -- echo hello
+just profile-release -- secrets run -- echo hello
+CLAUDIUS_PROFILE=1 RUST_LOG=info cargo run --locked -- secrets run -- echo hello
 ```
 
-### Profiling Output
+`secrets run` resolves secrets once before starting the child process.
+Claudius resolves independent 1Password references in parallel, then expands
+nested variables in dependency order.
 
-When `CLAUDIUS_PROFILE=1` is set, Claudius provides detailed timing information:
-
-```text
-[INFO] Starting timer: Total secret resolution
-[INFO] Starting timer: Phase 1: Collecting env vars
-[INFO] Starting timer: Phase 2: Resolving secret references
-[INFO] Starting timer: op read op://vault/item/field
-[INFO] Timer 'op read op://vault/item/field' completed in 45.2ms
-[INFO] === Secret Resolution Performance Summary ===
-[INFO] Total secrets processed: 5
-[INFO] Successful resolutions: 3
-[INFO] Failed resolutions: 2
-[INFO] Total time: 281.076241ms
-[INFO] Average time per op call: 40.153748ms
-[INFO] Slowest op calls:
-[INFO]   1. op://vault/slow/item - 62.4ms (success)
-[INFO]   2. op://vault/item2/field - 45.2ms (success)
-```
-
-### Key Metrics
-
-1. **Phase Timings**:
-   - Phase 1: Environment variable collection
-   - Phase 2: Secret resolution (op:// references)
-   - Phase 3: Variable expansion
-   - Phase 4: Prefix removal
-
-2. **Op Call Metrics**:
-   - Individual timing for each 1Password CLI call
-   - Success/failure tracking
-   - Cache hit/miss information
-
-3. **Summary Statistics**:
-   - Total secrets processed
-   - Success/failure rates
-   - Average time per op call
-   - Slowest operations
-
-### Performance Tips
-
-- **1Password CLI is the bottleneck**: Each `op` call takes 40-50ms on average
-- **Caching helps**: Repeated references to the same secret use cached values
-- **Batch operations**: Minimize the number of unique secrets to resolve
-- **Use release builds**: Debug builds are significantly slower
+The timing summary reports counts, durations and slow 1Password calls when
+metrics are available. Compare runs with the same inputs and build profile.
 
 ### Advanced Profiling
 
 For CPU profiling with pprof-compatible protobuf reports (requires the `profiling` feature):
 
 ```bash
-# Build with profiling feature
-cargo build --profile=profiling --features=profiling
-
-# Profiles will be saved as profile-*.pb and can be inspected with pprof tools
+# Profile the Claudius process while it launches and waits for a child
+CLAUDIUS_PROFILE=1 RUST_LOG=info cargo run --locked --profile=profiling --features=profiling -- secrets run -- echo hello
+# Inspect profile-run-command-<unix-seconds>.pb in the working directory with pprof
 ```
 
 ## Development Guide
@@ -846,8 +794,8 @@ cargo build --profile=profiling --features=profiling
 2. **Run Tests**
 
    ```bash
-   cargo test  # Run all tests
-   cargo test -- --test-threads=1  # For environment-sensitive tests
+   just test  # Locked workspace tests with all features
+   CLAUDIUS_TEST_MOCK_OP=1 cargo test --locked --workspace --all-features -- --test-threads=1
    ```
 
 3. **Build and Run**
@@ -884,9 +832,9 @@ Following Kent Beck's TDD cycle:
 
 Tests are designed to be reliable and reproducible:
 
-1. **Mock Usage**: Tests automatically use mocks for external commands (1Password CLI) via:
-   - `CLAUDIUS_TEST_MOCK_OP=1` environment variable (set by default in all test commands)
-   - Conditional compilation (`#[cfg(test)]`) ensures mocks are always used in test builds
+1. **Mock Usage**: Unit tests mock 1Password reads. Integration tests can
+   execute a normally compiled binary. `just test`, CI and Nix package checks
+   set `CLAUDIUS_TEST_MOCK_OP=1`. Set it explicitly for direct Cargo invocations.
 
 2. **Environment Isolation**:
    - Tests that modify environment variables are marked with `#[serial]` attribute
@@ -900,7 +848,7 @@ Tests are designed to be reliable and reproducible:
 All tests should pass reliably:
 
 ```bash
-cargo test                    # Runs with CLAUDIUS_TEST_MOCK_OP=1
+CLAUDIUS_TEST_MOCK_OP=1 cargo test --locked --workspace --all-features
 just test                     # Same, with thread limiting
 just check                    # Full check suite including linting
 ```
@@ -943,7 +891,7 @@ release notes here.
 - Environment variable sanitization
 - Safe file operations with proper error handling
 - Secure secret resolution via 1Password CLI
-- Secrets never logged or displayed in output
+- Keep real secrets out of examples, debug logs and shared profiling output
 
 ### Error Handling
 
@@ -982,7 +930,7 @@ When contributing to Claudius:
 ## Important Notes
 
 - Claudius never modifies configuration files without explicit user action
-- Dry-run mode is available for all destructive operations
+- Check `--help` for preview support. `config init` has no dry run.
 - Backups are optional but recommended
 - Project-local configurations take precedence over global ones
 - All configuration files are human-readable and editable
@@ -1023,10 +971,9 @@ We use `rustfmt` with a custom configuration that promotes functional style:
 
 - **Line width**: 100 characters maximum
 - **Indentation**: 4 spaces (no tabs)
-- **Imports**: Grouped by std/external/crate, sorted alphabetically
+- **Imports**: Sorted by rustfmt
 - **Match expressions**: Always use trailing commas
 - **Chain calls**: Formatted for readability with 80-char width
-- **Comments**: Wrapped at 80 characters for better readability
 
 Run formatting:
 
@@ -1048,7 +995,7 @@ We use an extensive set of Clippy lints to enforce best practices:
    - `clippy::cargo` - Cargo.toml best practices
 
 2. **Functional Programming**
-   - No `unwrap()` - Use `expect()` or proper error handling
+   - Propagate errors with `?` or handle missing values explicitly. Clippy denies `unwrap()` and `expect()` outside tests.
    - No imperative loops - Prefer iterator methods
    - No unnecessary mutability
    - Prefer expression-based code over statements
@@ -1066,7 +1013,7 @@ We use an extensive set of Clippy lints to enforce best practices:
    - No shadowing variables
 
 5. **Safety**
-   - No unsafe code without justification
+   - The workspace forbids unsafe code
    - Careful numeric conversions
    - No lossy casts
 
@@ -1119,8 +1066,6 @@ let value = some_option.unwrap();
 
 // Good
 let value = some_option.ok_or_else(|| anyhow!("Missing value"))?;
-// or
-let value = some_option.expect("value should exist because...");
 ```
 
 #### Imperative Loops
@@ -1302,24 +1247,18 @@ We recommend using one of these approaches:
 
 #### Option 1: Use cargo-llvm-cov (Recommended)
 
-If you can upgrade to a newer Rust version (1.81+):
+Use the project toolchain (Rust 1.101.0 or newer). The Nix shell includes
+`cargo-llvm-cov`. With rustup, install the matching LLVM tools first.
 
 ```bash
-rustup update
-cargo install cargo-llvm-cov
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
 ```
 
-Then run coverage:
+In either environment, run the summary with the test mock enabled.
 
 ```bash
-# Simple coverage summary
-cargo llvm-cov --all-features --workspace --summary-only
-
-# Generate HTML report
-cargo llvm-cov --all-features --workspace --html
-
-# Generate LCOV report
-cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info
+CLAUDIUS_TEST_MOCK_OP=1 cargo llvm-cov --locked --all-features --workspace --summary-only
 ```
 
 #### Option 2: Use the provided scripts
@@ -1327,7 +1266,7 @@ cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info
 We've included coverage scripts that work with cargo-llvm-cov:
 
 ```bash
-# Basic coverage (all formats)
+# LCOV, HTML and a summary
 ./scripts/coverage.sh
 
 # Detailed coverage with options
@@ -1351,8 +1290,8 @@ If you cannot use cargo-llvm-cov:
    export RUSTFLAGS='-Cinstrument-coverage'
    export LLVM_PROFILE_FILE='cargo-test-%p-%m.profraw'
 
-   cargo build
-   cargo test
+   cargo build --locked
+   CLAUDIUS_TEST_MOCK_OP=1 cargo test --locked
    ```
 
 3. Generate coverage report:
@@ -1396,29 +1335,11 @@ The coverage report shows:
 - **Branch Coverage**: Percentage of conditional branches taken
 - **Function Coverage**: Percentage of functions called by tests
 
-Aim for at least 80% coverage for critical code paths.
-
-### CI Integration
-
-For CI pipelines, use the LCOV or Cobertura format:
-
-```bash
-cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info
-# or
-cargo llvm-cov --all-features --workspace --cobertura --output-path cobertura.xml
-```
-
-Then upload to your coverage service (Codecov, Coveralls, etc.).
+See the [coverage goals](README.md#coverage-goals). The local
+`coverage-detailed` threshold defaults to 80%. The CI workflow generates
+LCOV and attempts to upload it to Codecov without enforcing a percentage.
 
 ### Troubleshooting
-
-#### Rust Version Issues
-
-If you encounter dependency version conflicts:
-
-1. Consider upgrading Rust: `rustup update`
-2. Or use the manual grcov approach described above
-3. Or run coverage in a Docker container with a newer Rust version
 
 #### Missing Coverage Data
 
@@ -1457,7 +1378,7 @@ cargo update -p <package> --precise <target-version>
 ### Testing After Updates
 
 ```bash
-cargo test
+just check
 ```
 
 ### Coverage Tool Notes
@@ -1471,7 +1392,7 @@ cargo install cargo-llvm-cov
 ### Upgrading Tooling
 
 ```bash
-# Update Nix inputs (Rust toolchain, dev tools, hooks)
+# Update Nix inputs. Change rust-toolchain.toml separately to select a new Rust version.
 nix flake update
 ```
 

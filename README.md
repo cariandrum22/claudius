@@ -19,7 +19,7 @@ Claudius is a configuration management tool for file-based AI agent surfaces. It
 - 🛡️ **Safe Operations** - Dry-run mode and optional backups
 - 🔐 **Secret Management** - Integration with 1Password for secure credentials
 - 🔗 **Variable Expansion** - DAG-based nested environment variable resolution
-- 🤖 **Multi-Agent Support** - Configure Claude Code, Codex, and Gemini, with legacy Claude Desktop MCP sync
+- 🤖 **Multi-Agent Support** - Configure Claude Code, Codex, Antigravity CLI, OpenCode v2, Gemini CLI (deprecated) and legacy Claude Desktop MCP
 - 🚀 **Fast & Reliable** - Written in Rust for performance and safety
 - 🐧 **Linux and macOS** - Designed for Unix-like operating systems
 
@@ -118,14 +118,13 @@ Before running any subcommands, you can inspect the reorganized CLI surface:
 claudius --list-commands
 ```
 
-1. **Bootstrap configuration:**
+1. **Initialize configuration in your project directory.** This also creates
+   project instructions (by default `CLAUDE.md` and an `AGENTS.md` symlink).
+   Decline the overwrite prompt to keep existing instructions. Read the
+   [reset warning](#claudius-config-init) before considering `--force`.
 
    ```bash
-   # Bootstrap with default configuration files
    claudius config init
-
-   # Force bootstrap (overwrites existing)
-   claudius config init --force
    ```
 
 2. **Edit configuration files:**
@@ -136,6 +135,8 @@ claudius --list-commands
    - (Optional) Edit `~/.config/claudius/codex.managed_config.toml` for Codex admin-managed defaults
    - Edit `~/.config/claudius/gemini.settings.json` to configure Gemini settings
    - (Optional) Edit `~/.config/claudius/gemini.system_defaults.json` for Gemini system defaults
+   - For OpenCode v2, edit `~/.config/claudius/opencode.settings.json`
+   - For Antigravity CLI, edit `~/.config/claudius/antigravity.settings.json` (global only) and add custom agents under `~/.config/claudius/agents/antigravity/`
    - Add skills to `~/.config/claudius/skills/` (preferred: one directory per skill with `skill.yaml` + `instructions.md`; legacy `SKILL.md` passthrough is still supported)
    - (Optional) Add Gemini commands to `~/.config/claudius/commands/gemini/*.toml`
    - (Optional) Add Gemini agents to `~/.config/claudius/agents/gemini/*.md`
@@ -145,8 +146,8 @@ claudius --list-commands
 3. **Sync configuration:**
 
    ```bash
-   # To project-local files (.mcp.json and .claude/settings.json)
-   claudius config sync
+   # Claude Code project files (.mcp.json and .claude/settings.json)
+   claudius config sync --agent claude-code
 
    # To Claude Code global config
    claudius config sync --global --agent claude-code
@@ -161,12 +162,15 @@ claudius --list-commands
 4. **Install context rules (optional):**
 
    ```bash
-   # Install specific rules to project
-   claudius context install security testing
+   # Install the rule created by config init
+   claudius context install example
 
    # Or install all available rules
    claudius context install --all
    ```
+
+   For global instructions, set up the [context sync manifest](#claudius-context-sync)
+   separately. Keep private rules outside Git and build inputs.
 
 ## Support Matrix
 
@@ -204,20 +208,24 @@ subcommands.
 
 ### `claudius config init`
 
-Bootstrap Claudius configuration directory with default files.
+Run `claudius config init` from the project that should receive instructions.
+It creates missing source files in `$XDG_CONFIG_HOME/claudius` (default
+`~/.config/claudius`) and initializes a pair of files in the **current directory**.
+The default is an empty `CLAUDE.md` with `AGENTS.md` linked to it.
+The default agent or context filename can change the pair. If either file
+exists, answer **No** to preserve both.
 
-```bash
-# Bootstrap configuration (preserves existing files)
-claudius config init
-
-# Force bootstrap (overwrites existing)
-claudius config init --force
-```
+**Back up your files before using `--force`.** `claudius config init --force` resets the source templates and
+deletes and recreates entire directories, including custom files in `skills/`,
+`rules/`, `commands/gemini/`, `agents/gemini/`, `agents/claude-code/` and
+`agents/antigravity/`. It also replaces the project instruction pair without
+prompting or offering a backup. There is no dry run for initialization. Include
+both the source directory and the project instruction files in your backup.
 
 This creates:
 
 - `mcpServers.json` with example filesystem MCP server
-- `claude.settings.json` with default Claude/Claude Code settings
+- `claude.settings.json` with default Claude/Claude Code settings and its legacy copy `settings.json`
 - `codex.settings.toml` with default Codex settings
 - `codex.requirements.toml` with default Codex requirements (admin-enforced)
 - `codex.managed_config.toml` with default Codex managed defaults (admin-managed)
@@ -236,7 +244,9 @@ This creates:
 
 ### `claudius config sync`
 
-Synchronize all agent configurations to target files.
+Sync one agent per invocation. `--agent` takes precedence over `[default].agent`
+in `config.toml`. Without either, Claudius uses `claude` (legacy Claude Desktop).
+Choose `--agent claude-code` for Claude Code settings.
 When present, Claudius also syncs Gemini custom commands, Gemini custom agents, Claude Code subagents, and Antigravity custom agents.
 Claude Desktop sync is retained as a legacy / best-effort path for JSON-based workflows. Claudius does not manage Claude Desktop Extensions or Connectors.
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
@@ -333,9 +343,8 @@ claudius config sync --dry-run --prune
 # Create backup before syncing
 claudius config sync --backup
 
-# Remove stale skills, Gemini commands, Gemini agents, and Claude Code subagents that
-# Claudius previously deployed
-claudius config sync --prune
+# Remove stale assets previously deployed for the selected agent
+claudius config sync --agent claude-code --prune
 
 # Use custom configuration paths
 claudius config sync --config /path/to/servers.json --target-config /path/to/target.json
@@ -365,13 +374,13 @@ claudius config sync --global --agent gemini --gemini-system-defaults
 
 Validate configuration source files without writing anything.
 
-This command validates MCP servers, agent settings, Gemini custom commands,
-Gemini custom agents, and Claude Code subagent definitions. Diagnostics carry
+This command validates MCP servers, agent settings, skills, Gemini custom
+commands, Gemini custom agents and Claude Code subagents. Diagnostics carry
 `info`, `warning`, or `error` severity. `--strict` fails on warnings and errors,
 but informational migration guidance remains non-blocking.
 
 ```bash
-# Validate all available source files
+# Validate sources for the configured default agent, or all agents if unset
 claudius config validate
 
 # Validate only a specific agent
@@ -676,17 +685,18 @@ writers and inspect the backups before restoring any file manually.
 Append instructions or rules to the agent's context file (CLAUDE.md for Claude/Claude Code, GEMINI.md for Gemini, AGENTS.md for Codex, OpenCode, and Antigravity).
 
 ```bash
-# Append a predefined rule
-claudius context append security
+# Append the rule created by config init
+claudius context append example
 
+# For the following examples, create the named rules in rules/ first.
 # Append to specific project
 claudius context append testing --path /path/to/project
 
 # Use custom template file
 claudius context append --template-path ./my-template.md
 
-# Append to the global context file in $HOME
-claudius context append security --global
+# Append directly in $HOME. For native agent paths use context sync instead.
+claudius context append example --global
 
 # Use specific agent
 claudius context append security --agent codex
@@ -711,7 +721,7 @@ installed rule explicitly with its file path.
 - Supports subdirectories and preserves directory structure
 
 ```bash
-# Install specific rules
+# Install specific rules after creating the corresponding files in rules/
 claudius context install security testing performance
 
 # Install ALL rules from rules directory (including subdirectories)
@@ -759,27 +769,28 @@ claudius context list --tree
 Execute commands with automatic secret resolution from environment variables.
 
 ```bash
+# For op:// references, configure [secret-manager] with type = "1password" first.
 # Run with resolved secrets
 CLAUDIUS_SECRET_API_KEY=op://vault/api/key claudius secrets run -- npm start
 
 # Run interactive commands
-CLAUDIUS_SECRET_DB_PASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
+CLAUDIUS_SECRET_PGPASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
 
 # Multiple secrets
-export CLAUDIUS_SECRET_AWS_KEY=op://vault/aws/access-key
-export CLAUDIUS_SECRET_AWS_SECRET=op://vault/aws/secret-key
+export CLAUDIUS_SECRET_AWS_ACCESS_KEY_ID=op://vault/aws/access-key
+export CLAUDIUS_SECRET_AWS_SECRET_ACCESS_KEY=op://vault/aws/secret-key
 claudius secrets run -- aws s3 ls
 
-# Nested variable references (NEW!)
+# Expand nested references in the child shell
 export CLAUDIUS_SECRET_ACCOUNT_ID="12345"
 export CLAUDIUS_SECRET_API_URL='https://api.example.com/$CLAUDIUS_SECRET_ACCOUNT_ID/v1'
-claudius secrets run -- curl $API_URL/users
+claudius secrets run -- sh -c 'curl "$API_URL/users"'
 # Resolves to: https://api.example.com/12345/v1/users
 ```
 
 Features:
 
-- Automatic secret resolution from 1Password
+- Automatic secret resolution with [1Password configured](#secret-management)
 - DAG-based variable expansion for nested references
 - Full stdio inheritance for interactive commands
 - Signal forwarding (Ctrl+C works correctly)
@@ -793,6 +804,8 @@ Features:
 ```text
 ~/.config/claudius/
 ├── config.toml        # Claudius app configuration (optional)
+├── global_context.toml # Ordered public rule names for context sync (optional)
+├── rules.private/      # Optional private inputs, excluded from Git and builds
 ├── mcpServers.json    # MCP server definitions
 ├── claude.settings.json # Claude/Claude Code settings (optional)
 ├── codex.settings.toml  # Codex settings (optional)
@@ -951,12 +964,12 @@ Configure Claudius application settings:
 ```toml
 # Default agent configuration (optional)
 [default]
-agent = "claude"  # or "claude-code" or "codex" or "gemini"
+agent = "claude-code"  # also codex, antigravity, opencode, gemini (deprecated), claude (legacy)
 context-file = "CLAUDE.md"  # optional custom filename
 
 # Secret Manager Configuration (optional)
 [secret-manager]
-type = "1password"  # or "vault"
+type = "1password"  # Vault resolution is not implemented
 
 [secret-manager.onepassword]
 # Optional auth policy for 1Password resolution during `claudius secrets run`.
@@ -997,8 +1010,8 @@ cat <<'EOF' > ~/.config/claudius/skills/my-skill/instructions.md
 Skill instructions go here.
 EOF
 
-# Sync project-local managed surfaces
-claudius config sync
+# Publish the skill to Claude Code in this project
+claudius skills sync --agent claude-code
 ```
 
 Preferred canonical skills use `skill.yaml` for portable metadata and
@@ -1025,8 +1038,9 @@ agent override directories under `skills/<agent>/<skill>/SKILL.md` also remain
 supported for compatibility, but they are deprecated in favor of canonical
 target overlays.
 
-Skills are deployed to `~/.claude/skills/` (Claude / Claude Code) or `~/.gemini/skills/`
-(Gemini), preserving the directory structure. Codex skills default to the official
+Global skill directories include `~/.claude/skills/` (Claude and Claude Code),
+`~/.gemini/skills/` (Gemini), `~/.gemini/config/skills/` (Antigravity) and
+`~/.config/opencode/skills/` (OpenCode by default). Codex skills default to the official
 `~/.agents/skills/` search path. Configure optional Codex compatibility output in
 `~/.config/claudius/config.toml`:
 
@@ -1044,7 +1058,7 @@ Claudius-managed target trees and leaves unrelated files alone.
 
 To override a shared skill for a specific agent, you can still place it under
 `~/.config/claudius/skills/<agent>/<skill>/SKILL.md` (agents: claude,
-claude-code, gemini, codex), but this full-directory override path is
+claude-code, gemini, codex, opencode, antigravity), but this full-directory override path is
 deprecated. Prefer target-specific overlays in `skill.yaml` and optional
 `targets/<agent>.md` or fragment files. Use `claudius skills migrate` to convert
 supported deprecated overrides automatically.
@@ -1054,10 +1068,11 @@ When present, `claudius config sync` also deploys:
 - `~/.config/claudius/commands/gemini/*.toml` → `.gemini/commands/` or `~/.gemini/commands/`
 - `~/.config/claudius/agents/gemini/*.md` → `.gemini/agents/` or `~/.gemini/agents/`
 - `~/.config/claudius/agents/claude-code/*.md` → `.claude/agents/` or `~/.claude/agents/`
+- `~/.config/claudius/agents/antigravity/*.md` → `.agents/agents/` or `~/.gemini/config/agents/`
 
-Skill deployment during `claudius config sync` is intentionally narrower:
+Skill deployment during `claudius config sync` depends on the target:
 
-- Claude / Claude Code / Gemini sync skills when the selected scope supports
+- Claude, Claude Code, Gemini, OpenCode and Antigravity sync skills when the selected scope supports
   agent-native skill directories
 - Codex skills remain explicit via `claudius skills sync --agent codex`
 - Claude Code managed and local scopes skip automatic skill sync
@@ -1088,7 +1103,7 @@ Create reusable templates in `~/.config/claudius/rules/`:
 
 ```bash
 # Create a rule
-echo "# Security Rules\n\nAlways validate input..." > ~/.config/claudius/rules/security.md
+printf '%s\n' '# Security Rules' '' 'Always validate input...' > ~/.config/claudius/rules/security.md
 
 # Apply the rule to CLAUDE.md (default)
 claudius context append security
@@ -1135,8 +1150,8 @@ export CLAUDIUS_SECRET_PROTOCOL="https"
 export CLAUDIUS_SECRET_SERVER_URL='$CLAUDIUS_SECRET_PROTOCOL://$CLAUDIUS_SECRET_HOST:$CLAUDIUS_SECRET_PORT'
 export CLAUDIUS_SECRET_API_ENDPOINT='$CLAUDIUS_SECRET_SERVER_URL/v2/production'
 
-# Run command - variables are expanded automatically
-claudius secrets run -- echo $API_ENDPOINT
+# Expand the injected value in the child shell, after Claudius sets it
+claudius secrets run -- sh -c 'echo "$API_ENDPOINT"'
 # Output: https://api.example.com:8443/v2/production
 ```
 
@@ -1172,11 +1187,12 @@ Features:
 
 Claudius maintains high code quality standards with comprehensive test coverage:
 
-### Requirements
+### Coverage goals
 
-- Line Coverage: ≥ 90%
-- Branch Coverage: ≥ 85%
-- Function Coverage: 100%
+The project aims for 90% line coverage, 85% branch coverage and 100% function
+coverage. CI generates LCOV and attempts to upload it to Codecov. It does not
+enforce these percentages. The optional local `just coverage-detailed` script
+uses a separate threshold (80% by default, configurable with `--min-coverage`).
 
 ### Running Coverage
 
@@ -1201,15 +1217,15 @@ For coverage setup instructions, see CLAUDE.md.
 ### Multi-Project Setup
 
 ```bash
-# Global configuration for all projects
-claudius config sync --global
+# Global Claude Code configuration
+claudius config sync --global --agent claude-code
 
 # Project-specific configuration
 cd /path/to/project
-claudius config sync  # Creates .mcp.json and .claude/settings.json
+claudius config sync --agent claude-code  # Creates .mcp.json and .claude/settings.json
 
-# Project instructions
-claudius context append project-rules
+# Project instructions from the bootstrap rule
+claudius context append example
 ```
 
 ### Multi-Agent Support
@@ -1217,27 +1233,20 @@ claudius context append project-rules
 ```bash
 # Configure for different AI agents
 claudius config sync --agent codex   # Creates .codex/config.toml
-claudius config sync --agent gemini  # Creates .gemini/settings.json
-
-# Set default agent in config.toml
-echo '[default]
-agent = "codex"' >> ~/.config/claudius/config.toml
+claudius config sync --agent opencode  # Creates opencode.json
+claudius config sync --agent antigravity  # Creates .agents/mcp_config.json
 ```
+
+To change the default, set `agent = "codex"` in the `[default]` table of
+`config.toml`. Edit the existing table if present.
 
 ### Secret Management
 
+Set `type = "1password"` under `[secret-manager]` in [config.toml](#configtoml-optional).
+Use `[secret-manager.onepassword]` to select an authentication mode when needed.
+The `vault` placeholder leaves references unresolved.
+
 ```bash
-# Configure 1Password integration
-echo '[secret-manager]
-type = "1password"' >> ~/.config/claudius/config.toml
-
-# Optional: make headless Linux use a 1Password service account token file
-cat <<'EOF' >> ~/.config/claudius/config.toml
-[secret-manager.onepassword]
-mode = "service-account"
-service-account-token-path = "~/.config/op/service-accounts/headless-linux-cli.token"
-EOF
-
 # Use secrets in environment
 export CLAUDIUS_SECRET_API_KEY=op://vault/api/key
 export CLAUDIUS_SECRET_DB_PASS=op://vault/db/password
@@ -1264,21 +1273,29 @@ For backward compatibility, Claudius also accepts the legacy names
 
 ### Team Collaboration
 
-1. **Share configurations via Git:**
+Keep `rules.private/`, credentials, backups and generated agent files out of
+Git and build inputs. Share only reviewed public sources. For example, copy
+the bootstrap rule into a separate, new repository:
 
-   ```bash
-   cd ~/.config/claudius
-   git init
-   git add .
-   git commit -S -m "chore: share team agent configurations"
-   ```
+```bash
+(
+  set -eu
+  mkdir team-configs
+  cd team-configs
+  git init
+  mkdir rules
+  cp "${XDG_CONFIG_HOME:-$HOME/.config}/claudius/rules/example.md" rules/example.md
+  printf '%s\n' '/rules.private/' > .gitignore
+  git add -- .gitignore rules/example.md
+  git diff --cached
+)
+```
 
-2. **Team members clone and sync:**
-
-   ```bash
-   git clone team-configs ~/.config/claudius
-   claudius config sync --global --agent claude-code
-   ```
+Check the staged paths and content for sensitive information before running
+`git -C team-configs commit -S -m "chore: share public team rules"`. Ignore rules do not
+protect files already tracked by Git. Team members can copy the reviewed
+rule into their Claudius `rules/` directory and run
+`claudius context install example` from their project.
 
 ## Troubleshooting
 
@@ -1301,8 +1318,8 @@ ls -la ~/.claude/settings.json           # Claude Code settings
 ls -la "$XDG_CONFIG_HOME/Claude/claude_desktop_config.json"  # Claude Desktop (legacy / best-effort)
 ls -la ./.mcp.json
 
-# Use sudo if needed (not recommended)
-sudo claudius config sync --global
+# Preview as the intended user after checking ownership and permissions
+claudius config sync --global --agent claude-code --dry-run
 ```
 
 ### JSON validation
@@ -1323,16 +1340,15 @@ If you're using claudius in a Nix flake and encounter test failures:
 
 ### Test execution
 
-When running tests, Claudius automatically uses mocks for external commands:
+For a reproducible test run, `just test` and `just check` set
+`CLAUDIUS_TEST_MOCK_OP=1`, as do CI and the Nix package tests. Unit tests
+mock 1Password reads. Integration tests can launch a normally compiled
+binary, so set the variable explicitly when invoking Cargo directly.
 
 ```bash
-# Tests use mocks by default (CLAUDIUS_TEST_MOCK_OP=1 is set automatically)
-cargo test
+CLAUDIUS_TEST_MOCK_OP=1 cargo test --locked --workspace --all-features
 just test
 just check
-
-# The 1Password CLI is never called during tests, even if configured
-# This ensures tests are reliable and reproducible
 ```
 
 ## Development
