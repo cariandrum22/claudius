@@ -36,6 +36,8 @@ in favor of Antigravity CLI (`--agent antigravity`).
         - agents/antigravity/: Antigravity custom agents (*.md)
         - agents/claude-code/: Claude Code subagents (*.md)
         - rules/: Agent context templates (*.md)
+        - global_context.toml: Public rule manifest for context sync (optional)
+        - rules.private/: Local private rules for context sync (keep out of Git and builds)
 
 Target files:
   • ./.mcp.json (MCP servers in project-local mode, default)
@@ -89,7 +91,7 @@ pub enum Commands {
     #[command(subcommand, name = "skills")]
     Skills(SkillsCommands),
 
-    /// Manage project context rules and templates
+    /// Manage project rules and global instructions
     #[command(subcommand)]
     Context(ContextCommands),
 
@@ -104,6 +106,7 @@ pub enum ConfigCommands {
     #[command(long_about = "Bootstrap Claudius configuration directory with default files.
 
     This command creates the following structure in $XDG_CONFIG_HOME/claudius/:
+      • config.toml - Claudius application settings
       • mcpServers.json - MCP server configuration template
       • claude.settings.json - Claude/Claude Code settings template
       • codex.settings.toml - Codex settings template
@@ -118,20 +121,34 @@ pub enum ConfigCommands {
       • commands/gemini/ - Gemini custom commands (*.toml)
       • agents/gemini/ - Gemini custom agents (*.md)
       • agents/claude-code/ - Claude Code subagents (*.md)
+      • agents/antigravity/ - Antigravity custom agents (*.md)
       • rules/ - Directory for agent context rules
 
-By default, existing files are preserved. Use --force to reinitialize.
+Existing source files are kept by default. This also initializes project instructions
+in the current directory (normally CLAUDE.md and an AGENTS.md symlink). Decline
+the overwrite prompt to keep the existing instructions. Initialization recognizes
+CLAUDE.md, AGENTS.md and GEMINI.md. Other filenames fall back to CLAUDE.md.
+
+Back up both locations before using --force. It resets source files, deletes and
+recreates skills/, rules/, commands/gemini/ and the listed agent directories,
+and replaces both project instruction files without a prompt or backup.
 
 Examples:
-  # Initialize configuration (preserves existing files)
+  # Initialize missing files and review any overwrite prompt
   claudius config init
 
-  # Force reinitialize (resets to defaults)
-  claudius config init --force")]
+  # Preview Claude Code sync after initialization
+  claudius config sync --agent claude-code --dry-run")]
     Init(InitArgs),
 
     /// Synchronize configurations to project or global targets
-    #[command(long_about = "Synchronize agent configurations to the target files.
+    #[command(
+        long_about = "An explicit --agent always selects one agent for project and global sync.
+Without --agent, a configured [default].agent selects only that agent, even with --global.
+Only when both --agent and [default].agent are unset does --global detect all agents
+with source settings. Custom paths, scopes and agent-specific system flags disable
+detection. The project-local fallback is claude (legacy Claude Desktop).
+Select --agent claude-code for Claude Code settings. Preview targets with --dry-run.
 
 This command:
   1. Reads mcpServers.json for MCP server definitions
@@ -193,7 +210,8 @@ Examples:
   claudius config sync --dry-run
 
   # Create backup before syncing
-  claudius config sync --backup")]
+  claudius config sync --backup"
+    )]
     Sync(ConfigSyncArgs),
 
     /// Validate configuration source files without writing anything
@@ -213,7 +231,6 @@ Examples:
       • commands/gemini/*.toml (optional) - Gemini custom commands
       • agents/gemini/*.md (optional) - Gemini custom agents
       • agents/claude-code/*.md (optional) - Claude Code subagent definitions
-      • agents/antigravity/*.md (optional) - Antigravity custom agent definitions
 
 Use --agent to validate a specific agent's settings.
 Use --scope with --agent claude-code to check documented scope restrictions.
@@ -430,6 +447,8 @@ pub enum SecretsCommands {
     #[command(
         name = "run",
         long_about = "Run a command with resolved secrets from environment variables.
+Use synthetic inputs for profiling and debugging. Debug and trace logs may
+contain secret values. Do not share sensitive output.
 
 This command:
   1. Loads the Claudius configuration (if present)
@@ -447,7 +466,7 @@ Examples:
   CLAUDIUS_SECRET_API_KEY=op://vault/item/field claudius secrets run -- npm start
 
   # Run an interactive command
-  CLAUDIUS_SECRET_DB_PASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
+  CLAUDIUS_SECRET_PGPASSWORD=op://vault/db/password claudius secrets run -- psql -U admin
 
   # Run a long-running process
   CLAUDIUS_SECRET_TOKEN=op://vault/tokens/github claudius secrets run -- ./server.sh
@@ -459,7 +478,7 @@ Note: Everything after '--' is treated as the command and its arguments."
 
 #[derive(Args, Debug, Clone, Copy)]
 pub struct InitArgs {
-    /// Force reinitialization (removes existing configurations)
+    /// Reset source templates and directories and replace project instructions without prompting
     #[arg(short, long)]
     pub force: bool,
 }
@@ -545,7 +564,7 @@ pub struct ConfigSyncArgs {
 
 #[derive(Args, Debug, Clone, Copy)]
 pub struct ConfigValidateArgs {
-    /// Validate a specific agent (defaults to all available source files)
+    /// Validate one agent (uses the configured default agent, or all agents if unset)
     #[arg(short, long, value_enum)]
     pub agent: Option<crate::app_config::Agent>,
 

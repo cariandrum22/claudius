@@ -63,7 +63,7 @@ check: lint test
 install: build
     cargo install --locked --path .
 
-# Run full coverage analysis with all formats (requires Rust 1.81+)
+# Generate LCOV, HTML and a summary with the project toolchain
 coverage:
     ./scripts/coverage.sh
 

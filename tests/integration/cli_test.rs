@@ -57,6 +57,34 @@ mod tests {
     }
 
     #[test]
+    fn command_references_match_the_cli() {
+        use clap::CommandFactory;
+        use std::collections::BTreeSet;
+
+        let cli = claudius::cli::Cli::command();
+        let expected: BTreeSet<_> = cli
+            .get_subcommands()
+            .flat_map(|group| {
+                group
+                    .get_subcommands()
+                    .map(move |command| format!("{} {}", group.get_name(), command.get_name()))
+            })
+            .collect();
+
+        for (name, document) in [
+            ("README.md", include_str!("../../README.md")),
+            ("CLAUDE.md", include_str!("../../CLAUDE.md")),
+        ] {
+            let documented: BTreeSet<_> = document
+                .lines()
+                .filter_map(|line| line.strip_prefix("### `claudius ")?.strip_suffix('`'))
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(documented, expected, "Command reference in {name}");
+        }
+    }
+
+    #[test]
     #[serial]
     fn test_cli_version() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_claudius"));
