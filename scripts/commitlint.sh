@@ -31,6 +31,21 @@ history() {
     done <<<"$revisions"
 }
 
+# A new branch or an unreachable old tip has no local comparison base.
+# GitHub caps push payloads at 2048 commits. Never accept a partial list.
+event_history() {
+    local ids
+    ids=$(jq -er --arg before "$1" --arg after "$2" '
+        select(.before == $before and .after == $after)
+        | select(.commits | type == "array")
+        | select((.commits | length) == (.size // (.commits | length)))
+        | .commits | map(.id)
+        | select(length < 2048 and all(.[]; test("^[0-9a-f]{40}$")))
+        | join("\n")
+    ' "$3") || fail "missing, mismatched or possibly truncated push history"
+    history --no-walk=unsorted --stdin <<<"$ids"
+}
+
 mode=${1:?expected message, title, pr, push or pre-push}
 zero=0000000000000000000000000000000000000000
 case $mode in
@@ -48,7 +63,9 @@ title)
 pr | push)
     from=${2:?missing base SHA}
     to=$(resolve "${3:?missing head SHA}")
-    if [[ $mode == push && $from == "$zero" ]]; then
+    if [[ $mode == push && -n ${4:-} ]] && ! git cat-file -e "$from^{commit}" 2>/dev/null; then
+        event_history "$from" "$to" "$4"
+    elif [[ $mode == push && $from == "$zero" ]]; then
         history "$to"
     else
         from=$(resolve "$from")

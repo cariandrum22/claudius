@@ -41,11 +41,25 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: nix develop -c scripts/commitlint.sh pr "$BASE_SHA" "$HEAD_SHA"
 
-      - name: Lint commit messages (push)
-        if: github.event_name == 'push'
+      # Full checkout can omit an old tip that became unreachable after a
+      # force push. Keep authentication out of the checkout and lint commands.
+      - name: Fetch missing push base
+        if: github.event_name == 'push' && !github.event.deleted && !github.event.created
         env:
           BEFORE_SHA: ${{ github.event.before }}
-        run: nix develop -c scripts/commitlint.sh push "$BEFORE_SHA" "$GITHUB_SHA"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              fetch --no-tags --no-write-fetch-head origin "$BEFORE_SHA" ||
+              echo "::warning::Old tip unavailable. Checking the push event instead."
+          fi
+
+      - name: Lint commit messages (push)
+        if: github.event_name == 'push' && !github.event.deleted
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: nix develop -c scripts/commitlint.sh push "$BEFORE_SHA" "$GITHUB_SHA" "$GITHUB_EVENT_PATH"
 
       - name: Run pre-commit hooks
         run: nix develop -c just lint

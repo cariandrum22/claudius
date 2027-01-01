@@ -55,4 +55,17 @@ PRE_COMMIT_FROM_REF=HEAD PRE_COMMIT_TO_REF='' reject "$gate" pre-push
             exit 1
         fi
     done
+
+    # After a force push the old tip may have disappeared from the server.
+    # Only the commits in the event should be checked, not their ancestors.
+    missing=1111111111111111111111111111111111111111
+    event="$fixture/push.json"
+    jq -n --arg before "$missing" --arg after "$tip" \
+        '{before: $before, after: $after, commits: [{id: $after}]}' >"$event"
+    actual=$("$gate" push "$missing" "$tip" "$event")
+    [[ $actual == "$expected" ]] || exit 1
+    reject "$gate" push "$missing" "$base" "$event"
+    reject "$gate" pr "$missing" "$tip" "$event"
+    jq '.commits = (.commits[0] as $entry | [range(2048) | $entry])' "$event" >"$fixture/truncated.json"
+    reject "$gate" push "$missing" "$tip" "$fixture/truncated.json"
 )
