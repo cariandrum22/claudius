@@ -23,44 +23,44 @@ PROFILE_FLAMEGRAPH=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --release)
-            BUILD_TYPE="release"
-            shift
-            ;;
-        --flamegraph)
-            PROFILE_FLAMEGRAPH=true
-            shift
-            ;;
-        -h|--help)
-            echo "Usage: $0 [options] -- <claudius args>"
-            echo ""
-            echo "Options:"
-            echo "  --release      Build in release mode (recommended for profiling)"
-            echo "  --flamegraph   Enable flamegraph generation (requires profiling feature)"
-            echo "  -h, --help     Show this help message"
-            echo ""
-            echo "Environment variables:"
-            echo "  CLAUDIUS_PROFILE=1  Enable detailed timing output"
-            echo "  RUST_LOG=debug      Enable debug logging"
-            echo ""
-            echo "Examples:"
-            echo "  # Profile the run command with timing details"
-            echo "  $0 -- run -- echo hello"
-            echo ""
-            echo "  # Profile with release build and debug logging"
-            echo "  $0 --release -- run -- npm start"
-            echo ""
-            echo "  # Generate flamegraph (requires profiling feature)"
-            echo "  $0 --release --flamegraph -- run -- ./slow-command.sh"
-            exit 0
-            ;;
-        --)
-            shift
-            break
-            ;;
-        *)
-            break
-            ;;
+    --release)
+        BUILD_TYPE="release"
+        shift
+        ;;
+    --flamegraph)
+        PROFILE_FLAMEGRAPH=true
+        shift
+        ;;
+    -h | --help)
+        echo "Usage: $0 [options] -- <claudius args>"
+        echo ""
+        echo "Options:"
+        echo "  --release      Build in release mode (recommended for profiling)"
+        echo "  --flamegraph   Enable flamegraph generation (requires profiling feature)"
+        echo "  -h, --help     Show this help message"
+        echo ""
+        echo "Environment variables:"
+        echo "  CLAUDIUS_PROFILE=1  Enable detailed timing output"
+        echo "  RUST_LOG=debug      Enable debug logging"
+        echo ""
+        echo "Examples:"
+        echo "  # Profile the run command with timing details"
+        echo "  $0 -- run -- echo hello"
+        echo ""
+        echo "  # Profile with release build and debug logging"
+        echo "  $0 --release -- run -- npm start"
+        echo ""
+        echo "  # Generate flamegraph (requires profiling feature)"
+        echo "  $0 --release --flamegraph -- run -- ./slow-command.sh"
+        exit 0
+        ;;
+    --)
+        shift
+        break
+        ;;
+    *)
+        break
+        ;;
     esac
 done
 

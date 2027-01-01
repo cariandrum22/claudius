@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
 use tempfile::TempDir;
 use yaml_serde::{Mapping as YamlMapping, Value as YamlValue};
 
@@ -36,11 +35,6 @@ const CLAUDE_FAMILY_MIGRATION_FRONTMATTER_KEYS: &[&str] = &[
 ];
 const CODEX_MIGRATION_FRONTMATTER_KEYS: &[&str] =
     &["disable-model-invocation", "interface", "dependencies"];
-
-static YAML_FRONTMATTER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z")
-        .expect("frontmatter regex should compile")
-});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillSyncReport {
@@ -198,8 +192,8 @@ impl SkillSyncReport {
 /// Sync skills from source to target directory.
 ///
 /// Supports two source formats:
-/// - skills/<name>/... (directory-based skills)
-/// - legacy commands/*.md (files converted to skills/<name>/SKILL.md)
+/// - `skills/<name>/...` (directory-based skills)
+/// - legacy `commands/*.md` (files converted to `skills/<name>/SKILL.md`)
 ///
 /// # Errors
 ///
@@ -1698,7 +1692,7 @@ fn parse_legacy_skill_document(path: &Path) -> Result<LegacySkillDocument> {
     let raw_content =
         fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
 
-    let Some(captures) = YAML_FRONTMATTER_RE.captures(&raw_content) else {
+    let Some(captures) = crate::validation::frontmatter_captures(&raw_content)? else {
         return Ok(LegacySkillDocument {
             body: raw_content.clone(),
             frontmatter: None,
@@ -1780,7 +1774,9 @@ fn render_claude_family_skill_markdown(
         target_overlay
             .allowed_tools
             .as_ref()
-            .map(|value| yaml_serde::to_value(value).expect("allowed tools should serialize")),
+            .map(yaml_serde::to_value)
+            .transpose()
+            .context("Failed to serialize allowed tools")?,
     );
     insert_optional_yaml_value(&mut frontmatter, "arguments", target_overlay.arguments.clone());
     insert_optional_yaml_value(

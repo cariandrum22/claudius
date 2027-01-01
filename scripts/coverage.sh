@@ -38,10 +38,10 @@ echo "HTML report generated at: target/llvm-cov/html/index.html"
 echo "LCOV report generated at: lcov.info"
 
 # Open the HTML report if possible
-if command -v xdg-open &> /dev/null; then
+if command -v xdg-open &>/dev/null; then
     echo "Opening HTML report in browser..."
     xdg-open target/llvm-cov/html/index.html
-elif command -v open &> /dev/null; then
+elif command -v open &>/dev/null; then
     echo "Opening HTML report in browser..."
     open target/llvm-cov/html/index.html
 fi

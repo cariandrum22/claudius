@@ -61,33 +61,95 @@ opt-level = 3
 lto = true
 strip = true
 
-[lints.rust]
-unsafe_code = "forbid"
-missing_docs = "warn"
+[lints]
+workspace = true
 
-[lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
-# Allow some pedantic lints
+[workspace.lints.rust]
+unsafe_code = "forbid"
+warnings = "deny"
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+missing_copy_implementations = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+use_debug = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+panic = "deny"
+unreachable = "deny"
+unwrap_in_result = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+explicit_iter_loop = "deny"
+explicit_into_iter_loop = "deny"
+needless_for_each = "deny"
+while_let_on_iterator = "deny"
+map_unwrap_or = "deny"
+manual_filter_map = "deny"
+manual_find_map = "deny"
+manual_map = "deny"
+option_if_let_else = "deny"
+or_fun_call = "deny"
+flat_map_option = "deny"
+match_like_matches_macro = "deny"
+mut_mut = "deny"
+needless_pass_by_value = "deny"
+trivially_copy_pass_by_ref = "deny"
+shadow_unrelated = "deny"
+shadow_reuse = "deny"
+shadow_same = "deny"
+cognitive_complexity = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
+type_complexity = "deny"
+excessive_nesting = "deny"
+inefficient_to_string = "deny"
+unnecessary_wraps = "deny"
+needless_collect = "deny"
+needless_borrowed_reference = "deny"
+manual_let_else = "deny"
+question_mark = "deny"
+manual_ok_or = "deny"
+if_not_else = "deny"
+single_match_else = "deny"
+unnested_or_patterns = "deny"
+float_arithmetic = "deny"
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
+mod_module_files = "deny"
+panic_in_result_fn = "deny"
+tests_outside_test_module = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+# Preserve the project's existing exceptions to the lint groups.
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
-
-# Functional style encouragements
-map_unwrap_or = "warn"
-manual_map = "warn"
-option_if_let_else = "warn"
-or_fun_call = "warn"
-
-# Iterator improvements
-needless_collect = "warn"
-manual_filter_map = "warn"
-flat_map_option = "warn"
-
-# Pattern matching
-single_match_else = "warn"
-match_like_matches_macro = "warn"
+missing_const_for_fn = "allow"
+struct_excessive_bools = "allow"
+fn_to_numeric_cast_any = "allow"
+blanket_clippy_restriction_lints = "allow"
+implicit_return = "allow"
+missing_inline_in_public_items = "allow"
+exhaustive_structs = "allow"
+exhaustive_enums = "allow"
+single_char_lifetime_names = "allow"
+pub_with_shorthand = "allow"
+absolute_paths = "allow"
+self_named_module_files = "allow"
+missing_docs_in_private_items = "allow"
+multiple_crate_versions = "allow"
 
 [profile.test]
 opt-level = 0

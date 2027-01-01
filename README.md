@@ -1,6 +1,6 @@
 # Claudius
 
-[![CI Pipeline](https://github.com/cariandrum22/claudius/actions/workflows/ci.yml/badge.svg)](https://github.com/cariandrum22/claudius/actions/workflows/ci.yml)
+[![CI - Rust](https://github.com/cariandrum22/claudius/actions/workflows/ci.yml/badge.svg)](https://github.com/cariandrum22/claudius/actions/workflows/ci.yml)
 [![Security Audit](https://github.com/cariandrum22/claudius/actions/workflows/security.yml/badge.svg)](https://github.com/cariandrum22/claudius/actions/workflows/security.yml)
 [![Release](https://img.shields.io/github/v/release/cariandrum22/claudius?sort=semver)](https://github.com/cariandrum22/claudius/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -61,11 +61,11 @@ Add claudius to your home-manager configuration:
     in {
       homeConfigurations."your-username" = home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
-        
+
         extraSpecialArgs = {
           inherit claudius;
         };
-        
+
         modules = [ ./home.nix ];
       };
     };
@@ -78,7 +78,7 @@ In your `home.nix`:
 { config, pkgs, claudius, ... }:
 
 {
-  home.packages = [ 
+  home.packages = [
     claudius.packages.${pkgs.system}.default
   ];
 }
@@ -119,10 +119,11 @@ claudius --list-commands
 ```
 
 1. **Bootstrap configuration:**
+
    ```bash
    # Bootstrap with default configuration files
    claudius config init
-   
+
    # Force bootstrap (overwrites existing)
    claudius config init --force
    ```
@@ -142,10 +143,11 @@ claudius --list-commands
    - Add context rules to `~/.config/claudius/rules/`
 
 3. **Sync configuration:**
+
    ```bash
    # To project-local files (.mcp.json and .claude/settings.json)
    claudius config sync
-   
+
    # To Claude Code global config
    claudius config sync --global --agent claude-code
 
@@ -157,10 +159,11 @@ claudius --list-commands
    ```
 
 4. **Install context rules (optional):**
+
    ```bash
    # Install specific rules to project
    claudius context install security testing
-   
+
    # Or install all available rules
    claudius context install --all
    ```
@@ -169,14 +172,14 @@ claudius --list-commands
 
 Claudius does not treat every target surface equally. Current support levels are:
 
-| Surface | Actively managed | Best-effort / compatibility | Intentionally unmanaged |
-| --- | --- | --- | --- |
-| Claude Desktop | Global `claude_desktop_config.json` MCP sync, project-local `.mcp.json` MCP sync | Entire Claude Desktop target is legacy / best-effort | Extensions, Connectors, and other UI-managed app surfaces |
-| Claude Code | Project, local, user, and managed MCP/settings files; `.claude/agents`; skills; context files | Legacy `settings.json` source alias | Slash commands in `.claude/commands`; non-file-based product features |
-| Codex | User and admin TOML config files; context files; skills via `.agents/skills` | Optional compatibility copies to `.codex/skills` | Cloud-managed enterprise policies, macOS MDM payloads, and other non-file-based product features |
-| Antigravity CLI | Shared `~/.gemini/config/mcp_config.json` and project `.agents/mcp_config.json` (MCP servers); global CLI `settings.json`; skills; `.agents/agents` / `~/.gemini/config/agents`; `AGENTS.md` | MCP servers and keys Claudius does not manage are preserved | Hooks, plugins, `rules/` directories, workflows, and project permission files under `~/.gemini/config/projects/` |
-| Gemini (deprecated) | User, system, and system-default settings; `.gemini/commands`; `.gemini/agents`; skills; context files | OS-specific system path handling | Gemini extensions and custom sandbox profiles |
-| OpenCode (v2) | Project `opencode.json` and global `opencode.json` (MCP servers + settings); skills via `.opencode/skills`; `AGENTS.md` | Existing V1 flat `mcp.<name>` entries are preserved unless a synced server replaces them | `.opencode/agents`, `.opencode/commands`, plugins, and the terminal client's `cli.json` |
+| Surface             | Actively managed                                                                                                                                                                             | Best-effort / compatibility                                                              | Intentionally unmanaged                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Claude Desktop      | Global `claude_desktop_config.json` MCP sync, project-local `.mcp.json` MCP sync                                                                                                             | Entire Claude Desktop target is legacy / best-effort                                     | Extensions, Connectors, and other UI-managed app surfaces                                                        |
+| Claude Code         | Project, local, user, and managed MCP/settings files; `.claude/agents`; skills; context files                                                                                                | Legacy `settings.json` source alias                                                      | Slash commands in `.claude/commands`; non-file-based product features                                            |
+| Codex               | User and admin TOML config files; context files; skills via `.agents/skills`                                                                                                                 | Optional compatibility copies to `.codex/skills`                                         | Cloud-managed enterprise policies, macOS MDM payloads, and other non-file-based product features                 |
+| Antigravity CLI     | Shared `~/.gemini/config/mcp_config.json` and project `.agents/mcp_config.json` (MCP servers); global CLI `settings.json`; skills; `.agents/agents` / `~/.gemini/config/agents`; `AGENTS.md` | MCP servers and keys Claudius does not manage are preserved                              | Hooks, plugins, `rules/` directories, workflows, and project permission files under `~/.gemini/config/projects/` |
+| Gemini (deprecated) | User, system, and system-default settings; `.gemini/commands`; `.gemini/agents`; skills; context files                                                                                       | OS-specific system path handling                                                         | Gemini extensions and custom sandbox profiles                                                                    |
+| OpenCode (v2)       | Project `opencode.json` and global `opencode.json` (MCP servers + settings); skills via `.opencode/skills`; `AGENTS.md`                                                                      | Existing V1 flat `mcp.<name>` entries are preserved unless a synced server replaces them | `.opencode/agents`, `.opencode/commands`, plugins, and the terminal client's `cli.json`                          |
 
 Prefer `--agent claude-code`, `--agent codex`, `--agent antigravity`, or `--agent opencode` for actively managed surfaces. Use `--agent claude` only when you specifically need the legacy Claude Desktop JSON target.
 
@@ -212,6 +215,7 @@ claudius config init --force
 ```
 
 This creates:
+
 - `mcpServers.json` with example filesystem MCP server
 - `claude.settings.json` with default Claude/Claude Code settings
 - `codex.settings.toml` with default Codex settings
@@ -241,6 +245,7 @@ recommends `claudius skills migrate`.
 Codex surfaces the same warning via `claudius skills sync --agent codex`.
 
 **Project-local mode (default):**
+
 - Claude (`--agent claude`, legacy / best-effort Desktop-compatible target): MCP servers → `./.mcp.json`
 - Claude Code (`--agent claude-code`):
   - Project scope (default / `--scope project`): MCP servers → `./.mcp.json`, settings → `./.claude/settings.json`
@@ -251,6 +256,7 @@ Codex surfaces the same warning via `claudius skills sync --agent codex`.
 - Antigravity (`--agent antigravity`): MCP servers → `./.agents/mcp_config.json`, skills → `./.agents/skills/`, agents → `./.agents/agents/` (Antigravity has no project CLI settings file)
 
 **Global mode (`--global`):**
+
 - Claude Desktop (`--agent claude`, legacy / best-effort): `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows: `%APPDATA%\\Claude\\claude_desktop_config.json`)
 - Claude Code (`--agent claude-code`):
   - User scope (default / `--scope user`): MCP servers → `~/.claude.json`, settings → `~/.claude/settings.json`
@@ -269,17 +275,17 @@ Codex surfaces the same warning via `claudius skills sync --agent codex`.
 **OpenCode v2 MCP mapping:** shared `mcpServers.json` entries are written in the
 OpenCode v2 native layout under `mcp.servers.<name>`:
 
-| `mcpServers.json` | `opencode.json` (`mcp.servers.<name>`) |
-| --- | --- |
-| `command` + `args` | `type: "local"`, `command: [command, ...args]` |
-| `env` | `environment` |
-| `url` + `headers` | `type: "remote"`, `url`, `headers` |
-| `enabled: false` / `disabled: true` | `disabled: true` |
-| `timeout` (milliseconds) | `timeout: {catalog, execution}` |
-| `startup_timeout_sec` (seconds) | `timeout.startup` (milliseconds) |
-| `tool_timeout_sec` (seconds) | `timeout.execution` (milliseconds) |
-| `oauth` (`clientId`, …) | `oauth` (`client_id`, …) |
-| `cwd`, `codemode`, `protocol` | passed through unchanged |
+| `mcpServers.json`                   | `opencode.json` (`mcp.servers.<name>`)         |
+| ----------------------------------- | ---------------------------------------------- |
+| `command` + `args`                  | `type: "local"`, `command: [command, ...args]` |
+| `env`                               | `environment`                                  |
+| `url` + `headers`                   | `type: "remote"`, `url`, `headers`             |
+| `enabled: false` / `disabled: true` | `disabled: true`                               |
+| `timeout` (milliseconds)            | `timeout: {catalog, execution}`                |
+| `startup_timeout_sec` (seconds)     | `timeout.startup` (milliseconds)               |
+| `tool_timeout_sec` (seconds)        | `timeout.execution` (milliseconds)             |
+| `oauth` (`clientId`, …)             | `oauth` (`client_id`, …)                       |
+| `cwd`, `codemode`, `protocol`       | passed through unchanged                       |
 
 Second-based values are rounded to whole milliseconds. A phase that `timeout` already
 sets wins over the matching seconds field, which is then ignored with a warning; Codex
@@ -293,12 +299,12 @@ into `opencode.json` as-is, so write it in the OpenCode v2 format (for example
 **Antigravity MCP mapping:** shared `mcpServers.json` entries are written to
 `mcp_config.json` under `mcpServers.<name>`:
 
-| `mcpServers.json` | `mcp_config.json` (`mcpServers.<name>`) |
-| --- | --- |
-| `command` + `args` + `env` | `command`, `args`, `env` |
-| `url` (or `serverUrl`) + `headers` | `serverUrl`, `headers` (the Antigravity MCP reference documents only `serverUrl`) |
-| `enabled: false` / `disabled: true` | `disabled: true` |
-| `cwd` (stdio only), `disabledTools`, `authProviderType`, `oauth` | passed through unchanged |
+| `mcpServers.json`                                                | `mcp_config.json` (`mcpServers.<name>`)                                           |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `command` + `args` + `env`                                       | `command`, `args`, `env`                                                          |
+| `url` (or `serverUrl`) + `headers`                               | `serverUrl`, `headers` (the Antigravity MCP reference documents only `serverUrl`) |
+| `enabled: false` / `disabled: true`                              | `disabled: true`                                                                  |
+| `cwd` (stdio only), `disabledTools`, `authProviderType`, `oauth` | passed through unchanged                                                          |
 
 Other fields (for example Gemini `trust`, `timeout`, or Codex `startup_timeout_sec`) are
 dropped with a warning; Antigravity approves MCP tools through `permissions` rules such as
@@ -385,6 +391,7 @@ claudius config validate --strict
 Inspect Claudius configuration health across source files and deployed targets.
 
 This command highlights:
+
 - `supported` managed surfaces currently in use
 - `best-effort` legacy compatibility targets such as Claude Desktop JSON sync
 - `legacy` source layouts such as `settings.json` and `commands/*.md`
@@ -544,7 +551,6 @@ claudius skills render --agent claude-code --output /tmp/claude-skills
 claudius skills render --agent codex --output /tmp/codex-skills --prune
 ```
 
-
 ### `claudius context sync`
 
 Manage an ordered set of global instructions independently of `config sync`.
@@ -572,13 +578,13 @@ Both preview modes report pending targets without writing or printing rule text.
 `--check` returns 0 when current, 1 for drift and 2 for sync errors. An unchanged
 apply reports `changed=0` and preserves timestamps.
 
-| Agent | Default global file |
-| --- | --- |
-| `claude-code` (alias `claude`) | `~/.claude/CLAUDE.md` |
-| `codex` | `~/.codex/AGENTS.md` |
-| `gemini` | `~/.gemini/GEMINI.md` |
-| `antigravity` | `~/.gemini/config/AGENTS.md` for standalone or dedicated rules |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
+| Agent                          | Default global file                                                |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `claude-code` (alias `claude`) | `~/.claude/CLAUDE.md`                                              |
+| `codex`                        | `~/.codex/AGENTS.md`                                               |
+| `gemini`                       | `~/.gemini/GEMINI.md`                                              |
+| `antigravity`                  | `~/.gemini/config/AGENTS.md` for standalone or dedicated rules     |
+| `opencode`                     | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaults under `~/.config`) |
 
 The CLI respects `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OPENCODE_CONFIG_DIR`.
 Reconcile any active Codex `AGENTS.override.md` before syncing Codex.
@@ -697,6 +703,7 @@ context file (CLAUDE.md, GEMINI.md, or AGENTS.md). The section lists each
 installed rule explicitly with its file path.
 
 **Key features:**
+
 - Keeps context files compact while including many rules
 - Managed rule reference section is idempotent (updates existing section without
   duplication)
@@ -771,6 +778,7 @@ claudius secrets run -- curl $API_URL/users
 ```
 
 Features:
+
 - Automatic secret resolution from 1Password
 - DAG-based variable expansion for nested references
 - Full stdio inheritance for interactive commands
@@ -782,7 +790,7 @@ Features:
 
 ### Directory Structure
 
-```
+```text
 ~/.config/claudius/
 ├── config.toml        # Claudius app configuration (optional)
 ├── mcpServers.json    # MCP server definitions
@@ -1042,11 +1050,13 @@ deprecated. Prefer target-specific overlays in `skill.yaml` and optional
 supported deprecated overrides automatically.
 
 When present, `claudius config sync` also deploys:
+
 - `~/.config/claudius/commands/gemini/*.toml` → `.gemini/commands/` or `~/.gemini/commands/`
 - `~/.config/claudius/agents/gemini/*.md` → `.gemini/agents/` or `~/.gemini/agents/`
 - `~/.config/claudius/agents/claude-code/*.md` → `.claude/agents/` or `~/.claude/agents/`
 
 Skill deployment during `claudius config sync` is intentionally narrower:
+
 - Claude / Claude Code / Gemini sync skills when the selected scope supports
   agent-native skill directories
 - Codex skills remain explicit via `claudius skills sync --agent codex`
@@ -1131,6 +1141,7 @@ claudius secrets run -- echo $API_ENDPOINT
 ```
 
 Features:
+
 - Supports both `$VAR` and `${VAR}` syntax
 - Automatic topological sorting for correct resolution order
 - Circular dependency detection
@@ -1139,16 +1150,19 @@ Features:
 ## Merge Strategies
 
 ### MCP Servers
+
 - New servers are added
 - Existing servers with same name are replaced
 - Other servers remain unchanged
 
 ### Settings
+
 - Only specified fields are updated
 - Unspecified fields remain unchanged
 - All other configuration content is preserved
 
 ### Skills
+
 - All skill directories are synced
 - Existing skills are overwritten
 - Removed source files stay deployed unless `--prune` is used
@@ -1159,11 +1173,13 @@ Features:
 Claudius maintains high code quality standards with comprehensive test coverage:
 
 ### Requirements
+
 - Line Coverage: ≥ 90%
 - Branch Coverage: ≥ 85%
 - Function Coverage: 100%
 
 ### Running Coverage
+
 ```bash
 # Check test statistics
 just test-stats
@@ -1249,14 +1265,16 @@ For backward compatibility, Claudius also accepts the legacy names
 ### Team Collaboration
 
 1. **Share configurations via Git:**
+
    ```bash
    cd ~/.config/claudius
    git init
    git add .
-   git commit -m "Team agent configurations"
+   git commit -S -m "chore: share team agent configurations"
    ```
 
 2. **Team members clone and sync:**
+
    ```bash
    git clone team-configs ~/.config/claudius
    claudius config sync --global --agent claude-code
@@ -1265,6 +1283,7 @@ For backward compatibility, Claudius also accepts the legacy names
 ## Troubleshooting
 
 ### Configuration not found
+
 ```bash
 # Check configuration directory
 ls -la ~/.config/claudius/
@@ -1274,6 +1293,7 @@ claudius config sync --config /custom/path/mcpServers.json
 ```
 
 ### Permission errors
+
 ```bash
 # Check file permissions
 ls -la ~/.claude.json                    # Claude Code MCP servers
@@ -1286,20 +1306,25 @@ sudo claudius config sync --global
 ```
 
 ### JSON validation
+
 ```bash
 # Validate JSON syntax
 jq . ~/.config/claudius/mcpServers.json
 ```
 
 ### Nix build issues
+
 If you're using claudius in a Nix flake and encounter test failures:
+
 ```bash
 # The flake automatically sets CLAUDIUS_TEST_MOCK_OP=1
 # This enables mock mode for 1Password CLI in sandboxed builds
 ```
 
 ### Test execution
+
 When running tests, Claudius automatically uses mocks for external commands:
+
 ```bash
 # Tests use mocks by default (CLAUDIUS_TEST_MOCK_OP=1 is set automatically)
 cargo test
@@ -1313,6 +1338,7 @@ just check
 ## Development
 
 For development documentation including:
+
 - Build instructions and testing
 - Code style and linting guidelines
 - Dependency management
@@ -1324,6 +1350,7 @@ Please see [CLAUDE.md](./CLAUDE.md).
 ## Release Tracking
 
 For release history and user-facing change summaries, use:
+
 - [GitHub Releases](https://github.com/cariandrum22/claudius/releases)
 - [CHANGELOG.md](./CHANGELOG.md)
 
@@ -1357,6 +1384,8 @@ Unless explicitly stated otherwise, I do not claim copyright on the code in this
 MIT License
 
 ## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks, signing and PR conventions.
 
 Contributions are welcome! Please read our development documentation in [CLAUDE.md](./CLAUDE.md) before submitting pull requests.
 

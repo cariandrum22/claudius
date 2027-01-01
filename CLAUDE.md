@@ -7,6 +7,7 @@
 ### Why Claudius?
 
 #### Problems Solved
+
 - **Configuration Loss**: Claude configurations are frequently lost during updates
 - **Manual Management**: Tedious process to restore settings manually
 - **Project Isolation**: Difficult to maintain different configurations per project
@@ -14,7 +15,9 @@
 - **No Backup Strategy**: No built-in way to backup and restore configurations
 
 #### Solution
+
 Claudius provides a structured approach to Claude configuration management:
+
 - Separate configuration files for different aspects (servers, settings, skills)
 - Clear separation between global and project-local configurations
 - Version-controllable text files
@@ -29,6 +32,7 @@ claudius --list-commands
 ```
 
 ### Prerequisites
+
 - Rust 1.101.0 or higher
 - Nix 2.19.0 or higher (optional, for development)
 
@@ -51,6 +55,7 @@ claudius context append security
 ## Features
 
 ### 1. Configuration Management
+
 - **MCP Server Configurations**: Define and manage Model Context Protocol servers
 - **Claude Settings**: Manage API keys, environment variables, permissions, and other Claude settings
 - **Skills**: Create and distribute Claude Code skills
@@ -58,16 +63,19 @@ claudius context append security
 - **Secret Management**: Integrate with 1Password and HashiCorp Vault for secure credential handling
 
 ### 2. Multi-Project Support
+
 - **Project-Local Configurations**: Each project can have its own `.mcp.json` and `.claude/settings.json`
 - **Global Configurations**: Maintain system-wide settings in the agent’s global config files (e.g. Claude Desktop: `claude_desktop_config.json`, Claude Code: `~/.claude.json` + `~/.claude/settings.json`)
 - **Configuration Separation**: MCP servers and settings are managed in separate files for project-local mode
 
 ### 3. Team Collaboration
+
 - **Version Control**: All configuration files are JSON/Markdown, perfect for Git
 - **Configuration Sharing**: Share MCP servers, skills, and rules across teams
 - **Consistent Environments**: Ensure all team members use the same Claude configuration
 
 ### 4. Secure Command Execution
+
 - **Run Command**: Execute any command with automatic secret resolution
 - **Interactive Support**: Full stdio inheritance for interactive applications
 - **Signal Handling**: Proper signal forwarding (e.g., Ctrl+C)
@@ -76,7 +84,8 @@ claudius context append security
 ## File Structure & Architecture
 
 ### Configuration Sources
-```
+
+```text
 $XDG_CONFIG_HOME/claudius/     # or ~/.config/claudius/
 ├── config.toml                # Claudius app configuration (optional)
 ├── mcpServers.json            # MCP server definitions
@@ -114,7 +123,8 @@ $XDG_CONFIG_HOME/claudius/     # or ~/.config/claudius/
 ```
 
 ### Target Locations
-```
+
+```text
 Project Directory (default):
 ├── .mcp.json                  # Project-local MCP servers configuration
 ├── .claude/
@@ -152,7 +162,8 @@ Global targets (--global):
 ### Data Flow
 
 **Project-Local Mode (default):**
-```
+
+```text
 ┌─────────────────┐     ┌──────────────────┐     ┌──────────────────────┐
 │ Config Sources  │────▶│    Claudius      │────▶│ ./.mcp.json          │
 │ • mcpServers    │     │ • Read configs   │     │ ./.claude/settings.json│
@@ -161,6 +172,7 @@ Global targets (--global):
 ```
 
 **Global Mode (--global):**
+
 - Claude Desktop: MCP servers → `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`
 - Claude Code: MCP servers → `~/.claude.json`, settings → `~/.claude/settings.json`
 - Codex: settings + MCP servers → `~/.codex/config.toml`
@@ -185,6 +197,7 @@ Run `claudius --list-commands` to see the complete tree of available verbs at
 any time.
 
 ### `claudius config init`
+
 Bootstrap configuration directory with default files.
 
 ```bash
@@ -196,6 +209,7 @@ claudius config init --force
 ```
 
 Creates default:
+
 - `mcpServers.json` with filesystem MCP server example
 - `settings.json` with default Claude settings
 - `claude.settings.json` with preferred Claude / Claude Code settings
@@ -216,6 +230,7 @@ Creates default:
 - `rules/example.md` - Example CLAUDE.md rule
 
 ### `claudius config sync`
+
 Synchronize configurations to target files.
 
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
@@ -224,6 +239,7 @@ recommends `claudius skills migrate`.
 Codex surfaces the same warning via `claudius skills sync --agent codex`.
 
 **Project-local mode (default):**
+
 - Claude Desktop (`--agent claude`): MCP servers → `./.mcp.json`
 - Claude Code (`--agent claude-code`): MCP servers → `./.mcp.json`, settings → `./.claude/settings.json`, skills → `./.claude/skills/`
 - Codex (`--agent codex`): settings + MCP servers → `./.codex/config.toml`
@@ -232,6 +248,7 @@ Codex surfaces the same warning via `claudius skills sync --agent codex`.
 - Antigravity (`--agent antigravity`): MCP servers → `./.agents/mcp_config.json`, skills → `./.agents/skills/`, agents → `./.agents/agents/`
 
 **Global mode (--global):**
+
 - Claude Desktop (`--agent claude`) → `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows: `%APPDATA%\\Claude\\claude_desktop_config.json`)
 - Claude Code (`--agent claude-code`) → `~/.claude.json` + `~/.claude/settings.json`
 - Codex (`--agent codex`) → `~/.codex/config.toml`
@@ -275,6 +292,7 @@ claudius skills sync --agent codex
 ```
 
 ### `claudius config validate`
+
 Validate configuration sources without writing files. Diagnostics use
 `info`, `warning`, and `error` severity; `--strict` fails only on warnings and
 errors. Claude Code scope checks cover only restrictions explicitly documented
@@ -287,6 +305,7 @@ claudius config validate --strict
 ```
 
 ### `claudius config migrate`
+
 Migrate deprecated agent settings in Claudius source files to their documented
 successors. Only transformations with vendor-documented semantics are applied,
 unknown fields are never touched, and re-running on migrated files reports
@@ -314,6 +333,7 @@ claudius config migrate --agent codex
 ```
 
 ### `claudius skills sync`
+
 Synchronize skills into the selected agent's skills directory.
 
 Deprecated full override directories under `skills/<agent>/<skill>/` still deploy for
@@ -321,6 +341,7 @@ compatibility, but Claudius warns on every sync and recommends canonical target 
 in `skill.yaml`. Use `claudius skills migrate` to convert supported overrides automatically.
 
 ### `claudius skills validate`
+
 Validate canonical and legacy skills without deploying them.
 
 This command loads shared, legacy, and agent-specific skill sources, validates
@@ -339,6 +360,7 @@ claudius skills validate --strict
 ```
 
 ### `claudius skills migrate`
+
 Convert deprecated full override directories under `skills/<agent>/<skill>/` into canonical
 shared skill targets.
 
@@ -360,6 +382,7 @@ claudius skills migrate --dry-run
 ```
 
 ### `claudius skills render`
+
 Render skills for an agent into an output directory without touching native
 agent locations.
 
@@ -372,6 +395,7 @@ claudius skills render --agent codex --output /tmp/codex-skills --prune
 ```
 
 ### `claudius context append`
+
 Append instructions or rules to the agent's context file (CLAUDE.md for
 Claude/Claude Code, GEMINI.md for Gemini, AGENTS.md for Codex, OpenCode, and Antigravity).
 
@@ -394,10 +418,12 @@ claudius context append testing --agent gemini
 ```
 
 ### `claudius context install`
+
 Install context rules to project-local `.agents/rules` with an automatic managed
 rule reference section in the agent context file.
 
 This command:
+
 - Copies specified rules from your rules directory to ./.agents/rules/ (default)
 - Adds or updates a managed rule reference section in the context file
 - The managed rule reference section is idempotent - it won't be added twice
@@ -421,6 +447,7 @@ claudius context install security --agent gemini
 ```
 
 The managed rule reference section added to the context file looks like:
+
 ```markdown
 <!-- CLAUDIUS_RULES_START -->
 # External Rule References
@@ -435,6 +462,7 @@ Read these files to understand the project conventions and guidelines.
 ```
 
 ### `claudius context list`
+
 List available rules and templates in the rules directory.
 
 ```bash
@@ -446,9 +474,11 @@ claudius context list --tree
 ```
 
 ### `claudius secrets run`
+
 Execute commands with resolved secrets from environment variables.
 
 This command enables running any program with secrets automatically resolved from configured secret managers. It's particularly useful for:
+
 - Running applications that need API keys or passwords
 - Executing database clients with credentials
 - Starting servers with authentication tokens
@@ -477,6 +507,7 @@ claudius secrets run -- curl $API_URL/users
 ```
 
 **Features:**
+
 - Full stdio inheritance (supports interactive prompts)
 - Signal forwarding (Ctrl+C works correctly)
 - Exit code preservation
@@ -488,6 +519,7 @@ claudius secrets run -- curl $API_URL/users
 Claudius supports its own configuration file at `$XDG_CONFIG_HOME/claudius/config.toml` for managing secret resolution.
 
 ### config.toml
+
 ```toml
 # Default agent configuration (optional)
 [default]
@@ -511,10 +543,12 @@ type = "1password"  # or "vault"
 
 Environment variables starting with `CLAUDIUS_SECRET_` are processed in three phases:
 
-**Phase 1: Collection**
+#### Phase 1: Collection
+
 - All `CLAUDIUS_SECRET_*` environment variables are collected
 
-**Phase 2: Secret Manager Resolution**
+#### Phase 2: Secret Manager Resolution
+
 - If a secret manager is configured, op:// references are resolved
 - Two syntax options:
   - Bare syntax: `op://vault/item/field` (backward compatible)
@@ -523,12 +557,14 @@ Environment variables starting with `CLAUDIUS_SECRET_` are processed in three ph
   - Simple: `op://vault/item/field` → actual secret value
   - In URL: `https://api.com/{{op://vault/account/id}}/endpoint` → `https://api.com/12345/endpoint`
 
-**Phase 3: Variable Expansion**
+#### Phase 3: Variable Expansion
+
 - Variables containing references to other variables are expanded using a DAG (Directed Acyclic Graph)
 - Topological sorting ensures correct resolution order
 - Circular dependencies are detected and reported
 
 Examples:
+
 - Simple: `CLAUDIUS_SECRET_API_KEY=op://vault/item/field` → `API_KEY=<resolved-value>`
 - Plain: `CLAUDIUS_SECRET_TOKEN=plain-text-token` → `TOKEN=plain-text-token`
 - Nested: `CLAUDIUS_SECRET_URL='https://api.com/$CLAUDIUS_SECRET_ACCOUNT_ID'` → `URL=https://api.com/12345`
@@ -537,10 +573,12 @@ Examples:
 ### Variable Expansion Syntax
 
 Claudius supports two syntax forms for variable references:
+
 - `$VARIABLE_NAME` - Simple syntax
 - `${VARIABLE_NAME}` - Braced syntax (useful when followed by alphanumeric characters)
 
 Example:
+
 ```bash
 export CLAUDIUS_SECRET_BASE="prod"
 export CLAUDIUS_SECRET_PATH='/${CLAUDIUS_SECRET_BASE}api'  # Results in: /prodapi
@@ -549,6 +587,7 @@ export CLAUDIUS_SECRET_PATH='/${CLAUDIUS_SECRET_BASE}api'  # Results in: /prodap
 ## Configuration Formats
 
 ### mcpServers.json
+
 ```json
 {
   "mcpServers": {
@@ -564,6 +603,7 @@ export CLAUDIUS_SECRET_PATH='/${CLAUDIUS_SECRET_BASE}api'  # Results in: /prodap
 ```
 
 ### settings.json
+
 ```json
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
@@ -586,6 +626,7 @@ export CLAUDIUS_SECRET_PATH='/${CLAUDIUS_SECRET_BASE}api'  # Results in: /prodap
 ```
 
 ### Skills
+
 Preferred canonical skill definitions use `skills/<skill>/skill.yaml` plus
 `skills/<skill>/instructions.md`. Optional `scripts/`, `references/`, and
 `assets/` directories are copied as shared resources, and optional
@@ -622,7 +663,9 @@ claudius skills sync
 ```
 
 ### Rules (rules/*.md)
+
 Template files for CLAUDE.md content. Can contain:
+
 - Project-specific instructions
 - Coding standards
 - Architecture decisions
@@ -691,22 +734,26 @@ Claudius includes built-in profiling capabilities to help identify performance b
 Two major performance improvements have been implemented:
 
 #### 1. Eliminated Duplicate Secret Resolution
+
 A critical issue was fixed where secret resolution was being executed twice:
+
 - **Before**: Secret resolution ran in both `main()` and `run_command_inner()`, taking ~18 seconds total (9s × 2)
 - **After**: Secret resolution runs only once in `main()`, reducing execution time by 50%
 
 #### 2. Parallel Secret Resolution
+
 Implemented parallel processing for independent secret resolutions using Rayon:
+
 - **Before**: Sequential processing took 282ms for 7 op:// references (40ms average per call)
 - **After**: Parallel processing takes 81ms for the same references (11ms average per call)
 - **Result**: ~3.5x speedup in secret resolution phase
 
 The parallel implementation respects DAG dependencies:
+
 - Phase 2 (op:// resolution): Runs in parallel as each variable is independent
 - Phase 3 (variable expansion): Uses DAG to handle inter-variable dependencies
 
 These improvements significantly reduce startup time for the `run` subcommand, especially when using 1Password with multiple secrets.
-
 
 ### Quick Start
 
@@ -725,7 +772,7 @@ CLAUDIUS_PROFILE=1 cargo run -- run -- your-command
 
 When `CLAUDIUS_PROFILE=1` is set, Claudius provides detailed timing information:
 
-```
+```text
 [INFO] Starting timer: Total secret resolution
 [INFO] Starting timer: Phase 1: Collecting env vars
 [INFO] Starting timer: Phase 2: Resolving secret references
@@ -782,6 +829,7 @@ cargo build --profile=profiling --features=profiling
 ## Development Guide
 
 ### Technology Stack
+
 - **Language**: Rust (for safety and performance)
 - **Build System**: Nix Flake (reproducible build environment)
 - **Testing**: TDD with comprehensive unit and integration tests
@@ -790,36 +838,42 @@ cargo build --profile=profiling --features=profiling
 ### Development Workflow
 
 1. **Setup Environment**
+
    ```bash
    nix develop  # Enter development shell
    ```
 
 2. **Run Tests**
+
    ```bash
    cargo test  # Run all tests
    cargo test -- --test-threads=1  # For environment-sensitive tests
    ```
 
 3. **Build and Run**
+
    ```bash
    cargo build
    cargo run -- config sync --dry-run
    ```
 
 4. **Code Quality**
+
    ```bash
-   cargo fmt      # Format code
-   cargo clippy   # Lint code
+   just fmt      # Apply formatters
+   just check    # Run lint and tests
    ```
 
 ### Testing Strategy
 
 Following Kent Beck's TDD cycle:
+
 1. **Red** - Write a failing test
 2. **Green** - Write minimal code to pass
 3. **Refactor** - Improve code quality
 
 #### Test Categories
+
 - **Unit Tests**: Individual component testing in `tests/unit/`
 - **Integration Tests**: CLI and file system interaction in `tests/integration/`
 - **Property Tests**: Invariant verification
@@ -827,22 +881,24 @@ Following Kent Beck's TDD cycle:
 - Avoid global state to enable parallel test execution
 
 #### Test Execution Notes
+
 Tests are designed to be reliable and reproducible:
 
 1. **Mock Usage**: Tests automatically use mocks for external commands (1Password CLI) via:
    - `CLAUDIUS_TEST_MOCK_OP=1` environment variable (set by default in all test commands)
    - Conditional compilation (`#[cfg(test)]`) ensures mocks are always used in test builds
-   
-2. **Environment Isolation**: 
+
+2. **Environment Isolation**:
    - Tests that modify environment variables are marked with `#[serial]` attribute
    - Environment variables are cleaned up between tests to prevent pollution
    - Tests use absolute paths (`/bin/sh`) to avoid shell resolution issues
 
-3. **Flexible Assertions**: 
+3. **Flexible Assertions**:
    - Tests accommodate varying numbers of `CLAUDIUS_SECRET_*` environment variables
    - Stderr assertions check for patterns rather than exact matches
 
 All tests should pass reliably:
+
 ```bash
 cargo test                    # Runs with CLAUDIUS_TEST_MOCK_OP=1
 just test                     # Same, with thread limiting
@@ -850,7 +906,8 @@ just check                    # Full check suite including linting
 ```
 
 ### Project Structure
-```
+
+```text
 claudius/
 ├── src/           # Source code
 ├── tests/         # Test files
@@ -880,6 +937,7 @@ release notes here.
 ## Important Considerations
 
 ### Security
+
 - No sensitive data in configuration files
 - File permission preservation
 - Environment variable sanitization
@@ -888,11 +946,13 @@ release notes here.
 - Secrets never logged or displayed in output
 
 ### Error Handling
+
 - Clear error messages with context
 - Suggestions for recovery
 - Non-destructive operations by default
 
 ### Backup Strategy
+
 - Optional backup creation before modifications
 - Timestamped backup files
 - Automatic cleanup of old backups (future)
@@ -916,7 +976,7 @@ When contributing to Claudius:
 2. Maintain backward compatibility
 3. Update documentation
 4. Add tests for new features
-5. Run `cargo fmt` and `cargo clippy`
+5. Apply `just fmt` and run `just check`
 6. Update CHANGELOG.md
 
 ## Important Notes
@@ -932,6 +992,7 @@ When contributing to Claudius:
 ### Philosophy
 
 Our code style emphasizes:
+
 - **Functional Programming**: Prefer immutability, pure functions, and expression-based code
 - **Clarity**: Code should be self-documenting with meaningful names
 - **Safety**: Leverage Rust's type system and avoid unsafe patterns
@@ -947,7 +1008,7 @@ just fmt
 # Run all linting checks
 just lint
 
-# Run format, lint, and tests
+# Check formatting, lint, and tests
 just check
 
 # Install git hooks for automatic checking
@@ -958,7 +1019,8 @@ just install-hooks
 
 We use `rustfmt` with a custom configuration that promotes functional style:
 
-#### Key formatting rules:
+#### Key formatting rules
+
 - **Line width**: 100 characters maximum
 - **Indentation**: 4 spaces (no tabs)
 - **Imports**: Grouped by std/external/crate, sorted alphabetically
@@ -967,6 +1029,7 @@ We use `rustfmt` with a custom configuration that promotes functional style:
 - **Comments**: Wrapped at 80 characters for better readability
 
 Run formatting:
+
 ```bash
 cargo fmt           # Format all files
 cargo fmt -- --check # Check formatting without changes
@@ -1011,7 +1074,7 @@ We use an extensive set of Clippy lints to enforce best practices:
 
 ```bash
 # Run clippy with our configuration
-cargo clippy --all-targets --all-features -- -D warnings
+cargo lint
 
 # Auto-fix some issues
 cargo clippy --fix
@@ -1019,26 +1082,18 @@ cargo clippy --fix
 
 ### Pre-commit Hooks
 
-We provide git hooks that run automatically before commits:
-
-1. **Format check** - Ensures code is properly formatted
-2. **Clippy check** - Runs linting with strict rules
-3. **Debug check** - Prevents committing debug statements
-4. **Compilation** - Ensures code compiles
-5. **Tests** - Runs test suite (can be skipped with `SKIP_TESTS=1`)
-
-Install hooks:
-```bash
-just install-hooks
-# or
-./scripts/install-hooks.sh
-```
+Enter `nix develop` or run `just install-hooks` to refresh the hooks.
+Run `just fmt` to apply formatting and `just check` to verify the changes.
+GPG-sign commits and release tags. Follow the
+[contributor guide](CONTRIBUTING.md) for the commit and PR title rules.
 
 ### Common Issues and Solutions
 
 #### Long Functions
+
 **Issue**: Function exceeds 50 lines
 **Solution**: Break into smaller, focused functions
+
 ```rust
 // Bad
 fn process_data(data: &[u8]) -> Result<String> {
@@ -1054,8 +1109,10 @@ fn process_data(data: &[u8]) -> Result<String> {
 ```
 
 #### Unwrap Usage
+
 **Issue**: Using `.unwrap()` in non-test code
 **Solution**: Use proper error handling
+
 ```rust
 // Bad
 let value = some_option.unwrap();
@@ -1067,8 +1124,10 @@ let value = some_option.expect("value should exist because...");
 ```
 
 #### Imperative Loops
+
 **Issue**: Using for/while loops
 **Solution**: Use iterator methods
+
 ```rust
 // Bad
 let mut result = vec![];
@@ -1089,7 +1148,9 @@ let result: Vec<_> = items
 ### Editor Integration
 
 #### VS Code
+
 Add to `.vscode/settings.json`:
+
 ```json
 {
     "rust-analyzer.checkOnSave.command": "clippy",
@@ -1107,7 +1168,9 @@ Add to `.vscode/settings.json`:
 ```
 
 #### Vim/Neovim
+
 Using rust.vim:
+
 ```vim
 let g:rustfmt_autosave = 1
 let g:rust_clip_command = 'cargo clippy --all-features'
@@ -1118,13 +1181,16 @@ let g:rust_clip_command = 'cargo clippy --all-features'
 All shell scripts in this project must follow these conventions:
 
 #### Shebang
+
 Always use `#!/usr/bin/env bash` instead of `#!/bin/bash` for better portability:
+
 ```bash
 #!/usr/bin/env bash
 # This ensures the script uses the bash found in PATH
 ```
 
 This convention:
+
 - Ensures scripts work on systems where bash is not in `/bin/`
 - Improves portability across different Unix-like systems
 - Follows best practices for shell script compatibility
@@ -1146,25 +1212,29 @@ just --list
 ### Key Commands
 
 #### Development
+
 - `just build` - Build in release mode
 - `just run <args>` - Run the development version
 - `just test` - Run all tests
-- `just check` - Format, lint, and test
+- `just check` - Check formatting, lint, and test
 - `just watch` - Watch for changes and run tests
 
 #### Code Quality
+
 - `just fmt` - Format all code
 - `just lint` - Run linting checks
 - `just fix` - Auto-fix clippy warnings
 - `just audit` - Security audit
 
 #### Coverage
+
 - `just coverage` - Full coverage analysis
 - `just coverage-html` - HTML report only
 - `just coverage-lcov` - LCOV report only
 - `just test-stats` - Test statistics
 
 #### Utilities
+
 - `just clean` - Clean build artifacts
 - `just doc` - Build and open documentation
 - `just stats` - Show project statistics
@@ -1172,12 +1242,14 @@ just --list
 - `just outdated` - Check for outdated dependencies
 
 #### Development Workflow
+
 - `just dev-test` - Quick test (check + clippy + lib tests)
 - `just verbose <args>` - Run with debug logging
 - `just trace <args>` - Run with trace logging
 
 #### Release
-- `just release <version>` - Create a new release
+
+- `just release <version>` - Sign a tag for the reviewed release commit (see the [runbook](docs/runbooks/release.md))
 
 ### Advantages over Make
 
@@ -1195,11 +1267,11 @@ just run config sync --dry-run
 # Coverage with options
 just coverage-detailed --format html --min-coverage 90
 
-# Create a release
-just release 0.2.0
+# After the release PR is merged and main passes CI
+just release X.Y.Z
 
 # Run specific Claudius commands
-just run init
+just run config init
 just sync --global
 ```
 
@@ -1214,6 +1286,7 @@ just sync --global
 ### Integration
 
 The justfile integrates with:
+
 - Nix flake (just is in devShell)
 - Git hooks (use `just install-hooks`)
 - CI/CD workflows
@@ -1266,24 +1339,27 @@ We've included coverage scripts that work with cargo-llvm-cov:
 If you cannot use cargo-llvm-cov:
 
 1. Install grcov:
-```bash
-cargo install grcov
-```
+
+   ```bash
+   cargo install grcov
+   ```
 
 2. Set up environment and build:
-```bash
-export CARGO_INCREMENTAL=0
-export RUSTFLAGS='-Cinstrument-coverage'
-export LLVM_PROFILE_FILE='cargo-test-%p-%m.profraw'
 
-cargo build
-cargo test
-```
+   ```bash
+   export CARGO_INCREMENTAL=0
+   export RUSTFLAGS='-Cinstrument-coverage'
+   export LLVM_PROFILE_FILE='cargo-test-%p-%m.profraw'
+
+   cargo build
+   cargo test
+   ```
 
 3. Generate coverage report:
-```bash
-grcov . --binary-path ./target/debug/deps/ -s . -t html --branch --ignore-not-existing --ignore '../*' --ignore "/*" -o target/coverage/html
-```
+
+   ```bash
+   grcov . --binary-path ./target/debug/deps/ -s . -t html --branch --ignore-not-existing --ignore '../*' --ignore "/*" -o target/coverage/html
+   ```
 
 ### Using Just
 
@@ -1296,7 +1372,7 @@ just coverage
 # Generate HTML coverage report only
 just coverage-html
 
-# Generate LCOV coverage report only  
+# Generate LCOV coverage report only
 just coverage-lcov
 
 # Run detailed coverage with options
@@ -1356,13 +1432,11 @@ If coverage shows 0% or missing files:
 
 Coverage builds are slower than normal builds. For day-to-day development, run tests without coverage instrumentation.
 
-
 ## Dependency Management
 
 ### Rust Version Compatibility
 
-This project targets **Rust 1.101.0+** (see `clippy.toml` `msrv`). The Nix devShell uses the latest
-stable Rust pinned by `flake.lock`.
+This project targets **Rust 1.101.0+** (see `clippy.toml` `msrv`). The Nix devShell and rustup use the version pinned in `rust-toolchain.toml`.
 
 ### How to Update Dependencies
 
@@ -1401,10 +1475,10 @@ cargo install cargo-llvm-cov
 nix flake update
 ```
 
-
 ---
 
-# Important Instruction Reminders
+## Important Instruction Reminders
+
 - Do what has been asked; nothing more, nothing less
 - NEVER create files unless absolutely necessary
 - ALWAYS prefer editing existing files
@@ -1414,18 +1488,20 @@ nix flake update
 
 • Do not present guesses or speculation as fact.
 • If not confirmed, say:
-  - "I cannot verify this."
-  - "I do not have access to that information."
-• Label all uncertain or generated content:
-  - [Inference] = logically reasoned, not confirmed
-  - [Speculation] = unconfirmed possibility
-  - [Unverified] = no reliable source
-• Do not chain inferences. Label each unverified step.
-• Only quote real documents. No fake sources.
-• If any part is unverified, label the entire output.
-• Do not use these terms unless quoting or citing:
-  - Prevent, Guarantee, Will never, Fixes, Eliminates, Ensures that
-• For LLM behavior claims, include:
-  - [Unverified] or [Inference], plus a disclaimer that behavior is not guaranteed
-• If you break this rule, say:
-  > Correction: I made an unverified claim. That was incorrect.
+
+- "I cannot verify this."
+- "I do not have access to that information."
+  • Label all uncertain or generated content:
+- [Inference] = logically reasoned, not confirmed
+- [Speculation] = unconfirmed possibility
+- [Unverified] = no reliable source
+  • Do not chain inferences. Label each unverified step.
+  • Only quote real documents. No fake sources.
+  • If any part is unverified, label the entire output.
+  • Do not use these terms unless quoting or citing:
+- Prevent, Guarantee, Will never, Fixes, Eliminates, Ensures that
+  • For LLM behavior claims, include:
+- [Unverified] or [Inference], plus a disclaimer that behavior is not guaranteed
+  • If you break this rule, say:
+
+> Correction: I made an unverified claim. That was incorrect.

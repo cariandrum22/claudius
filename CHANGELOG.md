@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.1] - 2027-01-01
 
 ### Changed
+
 - Replaced `chrono` with `jiff` and `serde_yaml` with `yaml_serde` to remove
   the unmaintained `chrono` and `unsafe-libyaml` dependencies. Backup filenames
   still use local time and profiling filenames still use Unix seconds.
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.0] - 2027-01-01
 
 ### Added
+
 - `claudius context sync --global --agent all` manages global instructions on Linux and macOS
   for Claude Code, Codex, Gemini, Antigravity and OpenCode. It preserves content
   outside the managed block and supports shared and agent-specific private rules
@@ -44,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cover Antigravity sources
 
 ### Changed
+
 - Building from source now requires Rust 1.101.0 or newer.
 - Since v0.3.0, `serde_json` moved from 1.0.151 to 1.0.158 and the Nix
   `nixpkgs` input moved from `624af665` to `0a961f2b`. See
@@ -51,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and dependency refresh.
 
 ### Deprecated
+
 - `--agent gemini`: Google retired Gemini CLI for consumer accounts on 2026-06-18 in favor of
   Antigravity CLI. The Gemini target keeps working for Gemini Code Assist Standard/Enterprise
   and paid API key users; migrate to `--agent antigravity`
@@ -58,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0] - 2026-08-04
 
 ### Added
+
 - `claudius config migrate` provides conservative, idempotent migrations for
   documented Claude Code and Codex setting replacements, with dry-run diffs
   and automatic backups
@@ -65,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration validation diagnostics now carry info, warning, or error severity, with documented Claude Code scope checks available through `config validate --scope`
 
 ### Changed
+
 - Configuration validation now preserves unknown future settings and focuses
   diagnostics on documented deprecations, typos, and scope restrictions
 - Raised the minimum supported Rust version and reproducible Nix toolchain to Rust 1.97.1
@@ -73,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration migrations now use same-directory atomic replacement, preserve file modes and source symlinks, and never overwrite an existing timestamped backup
 
 ### Fixed
+
 - Configuration validation dispatches by the source file name instead of
   matching substrings in the full path, avoiding host-path-dependent schema
   selection
@@ -82,73 +89,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.4] - 2026-05-06
 
 ### Fixed
+
 - Codex skill rendering no longer infers `allow_implicit_invocation: false` from legacy Claude metadata or canonical `invocation`, so rendered skills stay discoverable unless `allow-implicit-invocation: false` is set explicitly
 - Deprecated Codex override migration now preserves explicit hidden-skill intent by translating legacy `disable-model-invocation: true` into canonical `allow-implicit-invocation: false`
 
 ## [0.2.3] - 2026-05-05
 
 ### Fixed
+
 - Skill sync now restores write permission on Claudius-managed files before overwriting them, so repeated syncs no longer fail on read-only managed targets
 - `claudius config doctor` now inspects rendered skill targets instead of raw source trees when checking deployed skill state, avoiding false stale warnings for canonical multi-agent skills
 
 ## [0.2.2] - 2026-05-05
 
 ### Changed
+
 - Context install documentation, CLI help, and status messages now consistently describe managed rule reference sections instead of legacy include-style directives
 
 ### Fixed
+
 - Gemini sync now normalizes shared MCP server definitions before writing `settings.json`, translating `autoApprove` into `trust` when possible and dropping Gemini-incompatible keys such as `disabled`
 - `claudius config validate --agent gemini` now inspects shared `mcpServers.json` for Gemini-incompatible MCP server fields before sync
 
 ## [0.2.1] - 2026-05-04
 
 ### Fixed
+
 - Nix flake package metadata now tracks the crate release version so output/store path names match the shipped `claudius` binary version
 
 ## [0.2.0] - 2026-05-04
 
 ### Added
+
 - Canonical multi-agent skill rendering with `skill.yaml` plus shared `instructions.md` as the portable source of truth
 - New skill workflows: `claudius skills validate`, `claudius skills render`, and `claudius skills migrate`
 - Canonical per-agent body overrides via `targets/<agent>.md`, alongside existing prepend/append fragments
 - Stronger doctor and validation guidance for deprecated full override trees and metadata leakage across agent targets
 
 ### Changed
+
 - Skill sync now renders agent-native artifacts for Claude, Claude Code, Codex, and Gemini instead of behaving as a copy-only engine
 - Bootstrap templates, documentation, and integration coverage now reflect the canonical skill format and migration path
 - Deprecated `skills/<agent>/<skill>/SKILL.md` full overrides remain supported as an escape hatch, but now emit explicit migration guidance
 
 ### Fixed
+
 - Codex skill rendering now drops Claude-only metadata by construction while preserving documented Codex-specific overlays
 - Deprecated full override trees can now be migrated into canonical target overlays without losing agent-specific instructions
 
 ## [0.1.2] - 2026-04-30
 
 ### Added
+
 - `claudius config doctor` to audit managed, best-effort, legacy, and unmanaged configuration surfaces
 - Agent-specific asset sync and validation for Claude Code, Codex, and Gemini, including Gemini system/system-defaults targets and Codex admin TOML targets
 - Configurable 1Password auth modes for `claudius secrets run`, including service-account support for headless environments
 
 ### Changed
+
 - Skills sync now merges shared skills, agent-specific overrides, and legacy `commands/*.md` sources with safe prune behavior
 - Codex skills now default to the official `.agents/skills` target; `.codex/skills` is now an optional compatibility copy and `--enable-codex-skills` is deprecated
 - CI workflows, Nix inputs, Rust toolchain metadata, and dependency baselines were refreshed to current supported versions
 
 ### Fixed
+
 - Pruning only removes Claudius-managed synced assets instead of touching unrelated files in target directories
 - Validation, bootstrap output, and documentation were aligned with the current managed agent surfaces and 1Password configuration model
 
 ## [0.1.1] - 2026-01-12
 
 ### Added
+
 - Codex: optional global sync for admin files `requirements.toml` (`--codex-requirements`) and `managed_config.toml` (`--codex-managed-config`)
 - Gemini: optional global sync to the system settings file (`--gemini-system`)
 - `codex.managed_config.toml` template + validation support
 
 ### Changed
+
 - Context files standardized on `CLAUDE.md` (Claude/Claude Code) and `AGENTS.md` (Codex/Gemini)
 
 ### Fixed
+
 - macOS: reduce repeated Touch ID prompts during `claudius secrets run` when resolving `op://...` secrets via 1Password CLI
 
 ## [0.1.0] - 2025-07-23
@@ -156,6 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 #### Core Features
+
 - Multi-agent configuration management for Claude, Codex, and Gemini
 - MCP (Model Context Protocol) server synchronization
 - Project-local and global configuration modes
@@ -164,6 +186,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rule-based context file generation
 
 #### Secret Management
+
 - 1Password CLI integration with op:// reference support
 - DAG-based variable expansion for nested environment variables
 - Circular dependency detection
@@ -171,6 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for both bare and delimited op:// syntax
 
 #### Commands
+
 - `init` - Bootstrap configuration with sensible defaults
 - `sync` - Synchronize configurations to target files
 - `append-context` - Add rules to context files
@@ -178,6 +202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `run` - Execute commands with resolved secrets
 
 #### Developer Experience
+
 - Comprehensive test coverage (150+ tests)
 - Nix flake support for reproducible builds
 - Pre-commit hooks for code quality
@@ -185,12 +210,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linux and macOS support (Unix-like systems)
 
 #### Configuration
+
 - TOML-based application configuration
 - JSON support for MCP servers and settings
 - Skills and rules support
 - XDG Base Directory compliance
 
 ### Notes
+
 - Initial release developed as an AI-agent-driven development experiment
 - Significant portions of the codebase generated by Claude Code
 - No copyright claimed on AI-generated content

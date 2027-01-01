@@ -43,297 +43,30 @@
           inherit system overlays;
         };
 
-        # Use a specific Rust version for reproducibility.
-        # Keep this in sync with the MSRV in Cargo.toml.
-        rustToolchain = pkgs.rust-bin.stable."1.101.0".default;
+        rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         rustPlatform = pkgs.makeRustPlatform {
           cargo = rustToolchain;
           rustc = rustToolchain;
         };
 
-        # Pre-commit hooks configuration
-        # Note: Cargo-based hooks (rustfmt, clippy, audit, deny, machete) are disabled
-        # because they require network access to download crate dependencies, which is
-        # not available in the sandboxed Nix build environment during `nix flake check`.
-        #
-        # Developers can still run these manually:
-        # - cargo fmt -- --check
-        # - cargo clippy --all-targets --all-features -- -D warnings
-        # - cargo audit
-        # - cargo deny check
-        # - cargo machete
-        pre-commit-check = pre-commit-hooks.lib.${system}.run {
-          src = ./.;
-          hooks = {
-            # Rust formatting
-            rustfmt = {
-              # Disabled in CI due to network access requirements
-              enable = false;
-              entry = "${rustToolchain}/bin/cargo fmt -- --check";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # Clippy linting (uses clippy.toml and .cargo/config.toml for configuration)
-            clippy = {
-              # Disabled in CI due to network access requirements
-              enable = false;
-              entry = "${rustToolchain}/bin/cargo clippy --all-targets --all-features -- -D warnings";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # Check for debug prints
-            debug-statements = {
-              enable = true;
-              name = "Check for debug statements";
-              entry = "${pkgs.writeShellScript "check-debug" ''
-                # Exclude files with legitimate user output (interactive prompts and dry-run display)
-                ! ${pkgs.ripgrep}/bin/rg --type rust -n 'dbg!|println!|eprintln!|print!|eprint!' \
-                  --glob '!tests/**' \
-                  --glob '!src/main.rs' \
-                  --glob '!src/validation.rs' \
-                  --glob '!src/merge.rs' \
-                  --glob '!src/sync_operations.rs' \
-                  --glob '!src/bootstrap.rs' \
-                  . || (echo "Error: Debug statements found in non-test code" && exit 1)
-              ''}";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # Check for unwrap usage
-            unwrap-check = {
-              enable = true;
-              name = "Check for unwrap usage";
-              entry = "${pkgs.writeShellScript "check-unwrap" ''
-                ! ${pkgs.ripgrep}/bin/rg --type rust -n '\.unwrap\(\)' --glob '!tests/**' . || (echo "Error: unwrap() usage found in non-test code" && exit 1)
-              ''}";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # Cargo.toml formatting
-            cargo-toml-fmt = {
-              enable = true;
-              name = "Format Cargo.toml";
-              entry = "${pkgs.taplo}/bin/taplo fmt";
-              files = "Cargo\\.toml$";
-              pass_filenames = true;
-            };
-
-            # Check TODO/FIXME comments
-            todo-check = {
-              enable = true;
-              name = "Check for TODO/FIXME";
-              entry = "${pkgs.writeShellScript "check-todo" ''
-                ${pkgs.ripgrep}/bin/rg --type rust -n 'TODO|FIXME|HACK|XXX' . || exit 0
-              ''}";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # License headers check
-            license-check = {
-              enable = true;
-              name = "Check license headers";
-              entry = "${pkgs.writeShellScript "check-license" ''
-                for file in $(find src -name "*.rs" -type f); do
-                  if ! head -n 5 "$file" | grep -q "SPDX-License-Identifier" && ! head -n 5 "$file" | grep -q "Copyright"; then
-                    echo "Missing license header in: $file"
-                  fi
-                done
-              ''}";
-              types = [ "rust" ];
-              pass_filenames = false;
-            };
-
-            # Security audit
-            cargo-audit = {
-              # Disabled in CI due to network access requirements
-              enable = false;
-              name = "Security audit";
-              entry = "${pkgs.cargo-audit}/bin/cargo-audit audit";
-              pass_filenames = false;
-              types = [ "rust" ];
-            };
-
-            # Dependency and license checking
-            cargo-deny = {
-              # Disabled in CI due to network access requirements
-              enable = false;
-              name = "Check dependencies and licenses";
-              entry = "${pkgs.cargo-deny}/bin/cargo-deny check";
-              pass_filenames = false;
-              types = [ "rust" ];
-            };
-
-            # Unused dependency detection
-            cargo-machete = {
-              # Disabled in CI due to network access requirements
-              enable = false;
-              name = "Check for unused dependencies";
-              entry = "${pkgs.cargo-machete}/bin/cargo-machete";
-              pass_filenames = false;
-              types = [ "rust" ];
-            };
-
-            # Spell check
-            typos = {
-              enable = true;
-              name = "Spell check";
-              entry = "${pkgs.typos}/bin/typos";
-              pass_filenames = false;
-            };
-
-            # Markdown linting
-            markdownlint = {
-              enable = true;
-              entry = "${pkgs.markdownlint-cli}/bin/markdownlint";
-              types = [ "markdown" ];
-              args = [
-                "--disable"
-                "MD013"
-                "MD024"
-                "MD025"
-                "MD033"
-              ];
-              pass_filenames = true;
-            };
-
-            # Shell script checks
-            shellcheck = {
-              enable = true;
-              entry = "${pkgs.shellcheck}/bin/shellcheck";
-              types = [ "shell" ];
-              pass_filenames = true;
-            };
-
-            # Nix formatting (RFC 166 style)
-            nixfmt = {
-              enable = true;
-              entry = "${pkgs.nixfmt}/bin/nixfmt";
-              types = [ "nix" ];
-              pass_filenames = true;
-            };
-
-            # Nix linting with statix
-            statix = {
-              enable = true;
-              name = "Nix static analysis";
-              entry = "${pkgs.statix}/bin/statix check";
-              types = [ "nix" ];
-              pass_filenames = true;
-            };
-
-            # Dead code detection in Nix
-            deadnix = {
-              enable = true;
-              name = "Find unused Nix code";
-              entry = "${pkgs.deadnix}/bin/deadnix --fail";
-              types = [ "nix" ];
-              pass_filenames = true;
-            };
-
-            # Just formatting check
-            just-check = {
-              enable = true;
-              name = "Check justfile formatting";
-              entry = "${pkgs.writeShellScript "just-check" ''
-                ${pkgs.just}/bin/just --unstable --fmt --check --justfile "$@"
-              ''}";
-              files = "^justfile$";
-              pass_filenames = true;
-            };
-
-            # Check for large files
-            check-added-large-files = {
-              enable = true;
-              entry = "${pkgs.writeShellScript "check-large-files" ''
-                for file in "$@"; do
-                  size=$(stat -c%s "$file" 2>/dev/null || stat -f%z "$file" 2>/dev/null)
-                  if [ "$size" -gt 512000 ]; then
-                    echo "Error: $file is larger than 500KB (size: $size bytes)"
-                    exit 1
-                  fi
-                done
-              ''}";
-              pass_filenames = true;
-            };
-
-            # JSON/YAML/TOML validation
-            check-json = {
-              enable = true;
-              entry = "${pkgs.jq}/bin/jq empty";
-              types = [ "json" ];
-              pass_filenames = true;
-            };
-
-            check-yaml = {
-              enable = true;
-              entry = "${pkgs.writeShellScript "check-yaml" ''
-                if [ $# -eq 0 ]; then
-                  exit 0
-                fi
-                for file in "$@"; do
-                  ${pkgs.yq}/bin/yq '.' "$file" > /dev/null || exit 1
-                done
-              ''}";
-              types = [ "yaml" ];
-              pass_filenames = true;
-            };
-
-            check-toml = {
-              enable = true;
-              entry = "${pkgs.taplo}/bin/taplo check";
-              types = [ "toml" ];
-              pass_filenames = true;
-            };
-
-            # Check merge conflicts
-            check-merge-conflict = {
-              enable = true;
-              entry = "${pkgs.writeShellScript "check-merge-conflict" ''
-                ${pkgs.ripgrep}/bin/rg -n '^<<<<<<< |^======= |^>>>>>>> ' "$@" && exit 1 || exit 0
-              ''}";
-              pass_filenames = true;
-            };
-
-            # End of file fixer
-            end-of-file-fixer = {
-              enable = true;
-              entry = "${pkgs.writeShellScript "end-of-file-fixer" ''
-                for file in "$@"; do
-                  if [ -f "$file" ] && [ -s "$file" ]; then
-                    tail -c1 "$file" | read -r _ || echo >> "$file"
-                  fi
-                done
-              ''}";
-              excludes = [
-                ".*\\.svg$"
-                ".*\\.png$"
-                ".*\\.jpg$"
-              ];
-              pass_filenames = true;
-            };
-
-            # Trailing whitespace
-            trailing-whitespace = {
-              enable = true;
-              entry = "${pkgs.writeShellScript "trailing-whitespace" ''
-                ${pkgs.gnused}/bin/sed -i 's/[[:space:]]*$//' "$@"
-              ''}";
-              excludes = [ ".*\\.md$" ];
-              pass_filenames = true;
-            };
+        # The sandbox has no crate registry. The dev shell and CI also run
+        # the two checks that compile dependencies (Clippy and rustdoc).
+        makeChecks =
+          withCargoDeps:
+          pre-commit-hooks.lib.${system}.run {
+            src = ./.;
+            hooks = import ./nix/hooks.nix { inherit pkgs rustToolchain withCargoDeps; };
           };
-        };
+        gitHooks = makeChecks true;
       in
       {
-        # Make pre-commit-check available for `nix flake check`
-        checks = {
-          inherit pre-commit-check;
-        };
+        checks.pre-commit-check = makeChecks false;
+        formatter = pkgs.writeShellScriptBin "format-nix" ''
+          set -euo pipefail
+          ${pkgs.git}/bin/git ls-files -z -- "$@" |
+            ${pkgs.gnugrep}/bin/grep -zE '\.nix$' |
+            ${pkgs.findutils}/bin/xargs -0 -r ${pkgs.nixfmt}/bin/nixfmt
+        '';
 
         packages = {
           default = rustPlatform.buildRustPackage {
@@ -363,7 +96,6 @@
               export CLAUDIUS_TEST_MOCK_OP=1
             '';
 
-            # Clippy configuration is in clippy.toml and .cargo/config.toml
           };
         };
 
@@ -385,36 +117,14 @@
               just
               tokei
               ripgrep
-              # Additional tools for hooks
-              taplo
-              typos
-              markdownlint-cli
-              shellcheck
-              nixpkgs-fmt
-              # Nix linting and formatting tools (per linter-policy-nix.md)
-              nixfmt
-              statix
-              deadnix
+              jq
               nil
               # Act for local GitHub Actions testing (per ci-policy-github-actions.md)
               act
             ]
-            ++ pre-commit-check.enabledPackages;
+            ++ gitHooks.enabledPackages;
 
-          # Combined shell hook
-          shellHook = ''
-            ${pre-commit-check.shellHook}
-
-            echo "🚀 Claudius development environment"
-            echo "Rust version: $(rustc --version)"
-            echo "Just version: $(just --version)"
-            echo ""
-            echo "📋 Pre-commit hooks are installed and active"
-            echo "Available commands: just --list"
-            echo ""
-            echo "🔍 Run 'nix flake check' to run all checks"
-            echo "🪝 Run 'pre-commit run --all-files' to run all hooks manually"
-          '';
+          inherit (gitHooks) shellHook;
         };
 
         apps.default = flake-utils.lib.mkApp {
