@@ -109,14 +109,21 @@ $XDG_CONFIG_HOME/claudius/     # or ~/.config/claudius/
 
 ### Target Locations
 
+The project tree combines the default paths for several agents and commands.
+Each command writes only its own targets. Codex and Antigravity share
+`.agents/skills/` by default. Use `--prune` with only one of them there.
+`context install` uses the separate `.agents/rules/` directory unless
+`--install-dir` overrides it.
+
 ```text
-Project Directory (default):
+Project directory:
 ├── .mcp.json                  # Project-local MCP servers configuration
 ├── .claude/
 │   ├── settings.json          # Project-local Claude Code settings (when using --agent claude-code)
 │   ├── agents/                # Project-local Claude Code subagents
 │   └── skills/                # Project-local skills (Claude)
 ├── .codex/
+│   ├── config.toml            # Codex settings and MCP servers
 │   └── skills/                # Project-local Codex compatibility skills (optional)
 ├── .gemini/
 │   ├── settings.json          # Project-local Gemini settings + MCP servers (when using --agent gemini)
@@ -127,10 +134,13 @@ Project Directory (default):
 │   └── skills/                # Project-local skills (OpenCode)
 ├── opencode.json              # Project-local OpenCode v2 settings + MCP servers (mcp.servers)
 ├── .agents/
-│   ├── mcp_config.json        # Project-local Antigravity MCP servers
-│   ├── skills/                # Project-local skills (Antigravity; also Codex's default)
-│   └── agents/                # Project-local Antigravity agents
-└── CLAUDE.md                  # Project-specific instructions
+│   ├── mcp_config.json        # Antigravity MCP servers
+│   ├── agents/                # Antigravity custom agents
+│   ├── skills/                # Antigravity and Codex skills
+│   └── rules/                 # Rules copied by context install
+├── CLAUDE.md                  # Claude and Claude Code instructions
+├── AGENTS.md                  # Codex, Antigravity and OpenCode instructions
+└── GEMINI.md                  # Gemini instructions
 
 Global targets (--global):
 ├── Claude Desktop: $XDG_CONFIG_HOME/Claude/claude_desktop_config.json
