@@ -1,56 +1,33 @@
 # 1Password Reference Parsing Design
 
-## Current Problem
+## Decision and implementation
 
-When op:// references are embedded in URLs, the parser cannot deterministically identify boundaries. For example:
+Claudius implements **Option 1** in [the secret resolver](../src/secrets.rs).
+With [1Password configured](../README.md#secret-management), it processes
+`{{op://...}}` references first, then bare references for compatibility.
+Use delimiters for references embedded in a URL or other text. Quote shell
+values containing spaces or special characters.
 
-```text
-https://gateway.ai.cloudflare.com/v1/op://Private/CLOUDFLARE AI Gateway/Account ID/op://Private/CLOUDFLARE AI Gateway/Gateway ID/anthropic
-```
+A bare reference has no explicit end. In
+`https://api.example.com/op://vault/item/field/path`, the final segment could
+belong to the reference or the URL. The fallback parser uses heuristics and
+warns about ambiguous URL references. No removal date is set for bare references.
 
-Issues:
-
-1. Is `/anthropic` part of the op:// reference or the URL path?
-2. How do we know where one op:// reference ends and another begins?
-3. Spaces in vault/item names make parsing even more complex
-
-## Current Implementation Issues
-
-The current `extract_op_reference` function uses heuristics:
-
-- Check for spaces to end the reference
-- Look for lowercase-only path components
-- Count segments
-
-These heuristics are fragile and can fail in many cases.
-
-## Proposed Solutions
+## Alternatives considered
 
 ### Option 1: Explicit Delimiters (Recommended)
 
 Use a template syntax to make boundaries explicit:
 
 ```bash
-# Current (ambiguous)
-ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/op://Private/CLOUDFLARE AI Gateway/Account ID/op://Private/CLOUDFLARE AI Gateway/Gateway ID/anthropic
-
-# Proposed (clear boundaries)
-ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/{{op://Private/CLOUDFLARE AI Gateway/Account ID}}/{{op://Private/CLOUDFLARE AI Gateway/Gateway ID}}/anthropic
+export CLAUDIUS_SECRET_BASE_URL='https://api.example.com/{{op://vault/API Access/Account ID}}/v1'
 ```
 
 Advantages:
 
 - Clear, unambiguous boundaries
-- Works with any characters in vault/item names
-- Easy to parse with simple regex or state machine
-- Similar to existing template systems (Handlebars, Jinja)
-
-Implementation:
-
-```rust
-// Match {{op://...}} patterns
-let pattern = regex::Regex::new(r"\{\{(op://[^}]+)\}\}").unwrap();
-```
+- Supports spaces and multiple references in one value
+- Preserves surrounding URL path segments
 
 ### Option 2: URL Encoding
 
@@ -101,12 +78,8 @@ Disadvantages:
 Keep op:// references separate and use variable substitution:
 
 ```bash
-# Define references separately
-OP_ACCOUNT_ID=op://Private/CLOUDFLARE AI Gateway/Account ID
-OP_GATEWAY_ID=op://Private/CLOUDFLARE AI Gateway/Gateway ID
-
-# Use variable references in URL
-ANTHROPIC_BASE_URL=https://gateway.ai.cloudflare.com/v1/${OP_ACCOUNT_ID}/${OP_GATEWAY_ID}/anthropic
+export CLAUDIUS_SECRET_ACCOUNT_ID='op://vault/API Access/Account ID'
+export CLAUDIUS_SECRET_BASE_URL='https://api.example.com/$CLAUDIUS_SECRET_ACCOUNT_ID/v1'
 ```
 
 Advantages:
@@ -120,34 +93,18 @@ Disadvantages:
 - Requires two-step definition
 - More verbose
 
-## Recommendation
-
-I recommend **Option 1: Explicit Delimiters** using `{{op://...}}` syntax because:
-
-1. It's unambiguous and deterministic
-2. It's familiar to users (similar to template engines)
-3. It handles all edge cases (spaces, special characters, nested paths)
-4. It's backward compatible (we can still support bare op:// references where unambiguous)
-
-## Implementation Plan
-
-1. Add support for `{{op://...}}` syntax while maintaining backward compatibility
-2. Update documentation to recommend the new syntax for URLs
-3. Add warnings for ambiguous bare op:// references in URLs
-4. Eventually deprecate bare op:// references in URLs
-
 ## Examples
 
 ```bash
 # Simple reference (backward compatible)
-API_KEY=op://vault/item/api-key
+export CLAUDIUS_SECRET_API_KEY='op://vault/item/api-key'
 
-# URL with references (new syntax required)
-BASE_URL=https://api.example.com/v1/{{op://vault/account/id}}/{{op://vault/account/region}}/endpoint
+# URL with references
+export CLAUDIUS_SECRET_BASE_URL='https://api.example.com/v1/{{op://vault/account/id}}/{{op://vault/account/region}}/endpoint'
 
 # Mixed content
-AUTH_HEADER=Bearer {{op://Private/API Tokens/Production Token}}
+export CLAUDIUS_SECRET_AUTH_HEADER='Bearer {{op://vault/API Tokens/Service Token}}'
 
 # Multiple references
-CONNECTION_STRING=postgres://{{op://db/prod/user}}:{{op://db/prod/password}}@{{op://db/prod/host}}/{{op://db/prod/database}}
+export CLAUDIUS_SECRET_ENDPOINT='{{op://vault/service/host}}:{{op://vault/service/port}}'
 ```
