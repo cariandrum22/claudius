@@ -215,11 +215,16 @@ Creates default:
 
 ### `claudius config sync`
 
-An explicit `--agent` overrides `[default].agent` in `config.toml`. With neither
-set, project-local sync defaults to legacy `claude`. Plain `config sync --global`
-syncs all agents detected from source settings. Custom paths, scopes and
-agent-specific system options bypass detection. Select `--agent claude-code`
-for Claude Code settings. See [target selection](README.md#claudius-config-sync).
+- `--agent` selects one agent and overrides the configured default.
+- Without `--agent`, a configured `[default].agent` selects only that agent
+  in both project and global modes.
+- Only when both `--agent` and `[default].agent` are unset does plain
+  `config sync --global` detect agents from source settings. Custom paths,
+  scopes and agent-specific system options disable detection. The project-local
+  fallback is legacy `claude`.
+
+Select `--agent claude-code` for Claude Code settings. See
+[target selection](README.md#claudius-config-sync).
 
 Deprecated full override skill directories under `skills/<agent>/<skill>/` still sync for
 Claude Code and Gemini compatibility, but Claudius emits migration warnings during sync and
@@ -752,8 +757,10 @@ Claudius includes built-in profiling capabilities to help identify performance b
 
 ### Quick Start
 
-Use synthetic inputs. Profiling logs can include reference names and command
-arguments, so review them before sharing.
+Use only synthetic inputs for profiling and debugging. Debug and trace logs
+can include raw inputs and resolved secret values. Profiling output may also
+identify secret references and command arguments. Never share sensitive
+output or attach it to a bug report.
 
 ```bash
 just profile -- secrets run -- echo hello

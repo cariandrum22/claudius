@@ -252,16 +252,19 @@ This creates:
 
 ### `claudius config sync`
 
-Use `--agent` to select one agent, overriding `[default].agent` in `config.toml`.
-With neither set, the destination depends on the mode.
+Claudius selects targets in this order for both project and global sync.
 
-- Project-local sync defaults to `claude` (legacy Claude Desktop).
-- Plain `config sync --global` syncs **all agents detected from source settings**.
-  Detection covers Claude Desktop, Codex, Gemini, OpenCode and Antigravity.
-  For Claude Code settings, select `--agent claude-code` or configure that default.
-- Custom source or target paths (including `CLAUDIUS_CONFIG` and
-  `TARGET_CONFIG_PATH`), Claude Code scopes and agent-specific system options
-  bypass multi-agent detection. Choose the matching agent for those options.
+1. With `--agent`, sync only the named agent, overriding any default.
+2. Without `--agent`, a configured `[default].agent` in `config.toml` selects
+   only that agent, including for `config sync --global`.
+3. With both `--agent` and `[default].agent` unset, project-local sync uses
+   `claude` (legacy Claude Desktop). In this case `config sync --global`
+   detects all agents with source settings, provided there are no custom
+   source or target paths, scopes or agent-specific system options.
+
+Path overrides include `CLAUDIUS_CONFIG` and `TARGET_CONFIG_PATH`. Detection
+covers Claude Desktop, Codex, Gemini, OpenCode and Antigravity. For Claude Code
+settings, select `--agent claude-code` or configure it as the default.
 
 Preview the selected targets with `--dry-run` before applying changes.
 
@@ -349,7 +352,7 @@ there with `--prune`, because they share a managed-files manifest.
 # Basic sync to project-local files
 claudius config sync
 
-# Preview global targets, including all detected agents when no default is set
+# Preview the configured default, or detected targets when no agent is configured
 claudius config sync --global --dry-run
 
 # Preview changes without writing
@@ -785,6 +788,9 @@ claudius context list --tree
 ### `claudius secrets run`
 
 Execute commands with automatic secret resolution from environment variables.
+Use synthetic inputs for diagnostics and profiling. Debug and trace logs can
+contain secret values, including resolved credentials. Keep sensitive output
+out of issue reports, commits and shared logs.
 
 ```bash
 # For op:// references, configure [secret-manager] with type = "1password" first.

@@ -142,11 +142,13 @@ Examples:
     Init(InitArgs),
 
     /// Synchronize configurations to project or global targets
-    #[command(long_about = "Use --agent to override [default].agent in config.toml.
-With neither set, project-local sync defaults to claude (legacy Claude Desktop).
-Plain --global syncs all agents detected from source settings. Custom paths,
-scope and agent-specific system flags bypass detection. Select --agent claude-code
-for Claude Code settings. Preview the selected targets with --dry-run.
+    #[command(
+        long_about = "An explicit --agent always selects one agent for project and global sync.
+Without --agent, a configured [default].agent selects only that agent, even with --global.
+Only when both --agent and [default].agent are unset does --global detect all agents
+with source settings. Custom paths, scopes and agent-specific system flags disable
+detection. The project-local fallback is claude (legacy Claude Desktop).
+Select --agent claude-code for Claude Code settings. Preview targets with --dry-run.
 
 This command:
   1. Reads mcpServers.json for MCP server definitions
@@ -208,7 +210,8 @@ Examples:
   claudius config sync --dry-run
 
   # Create backup before syncing
-  claudius config sync --backup")]
+  claudius config sync --backup"
+    )]
     Sync(ConfigSyncArgs),
 
     /// Validate configuration source files without writing anything
@@ -444,6 +447,8 @@ pub enum SecretsCommands {
     #[command(
         name = "run",
         long_about = "Run a command with resolved secrets from environment variables.
+Use synthetic inputs for profiling and debugging. Debug and trace logs may
+contain secret values. Do not share sensitive output.
 
 This command:
   1. Loads the Claudius configuration (if present)
