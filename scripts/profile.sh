@@ -1,57 +1,41 @@
 #!/usr/bin/env bash
-# Script to run claudius with profiling enabled
+# Run the checkout with secret-resolution metrics or a CPU profile.
+set -euo pipefail
 
-set -e
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+profile=dev
+cpu=false
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-echo -e "${BLUE}Claudius Profiling Tool${NC}"
-echo "========================="
-echo ""
-
-# Parse arguments
-BUILD_TYPE="debug"
-PROFILE_FLAMEGRAPH=false
-
-while [[ $# -gt 0 ]]; do
+while (($#)); do
     case $1 in
     --release)
-        BUILD_TYPE="release"
-        shift
+        profile=release
         ;;
-    --flamegraph)
-        PROFILE_FLAMEGRAPH=true
-        shift
+    --pprof | --flamegraph)
+        if [[ $1 == --flamegraph ]]; then
+            echo "Deprecated --flamegraph option. Use --pprof for a protobuf CPU profile." >&2
+        fi
+        cpu=true
         ;;
     -h | --help)
-        echo "Usage: $0 [options] -- <claudius args>"
-        echo ""
-        echo "Options:"
-        echo "  --release      Build in release mode (recommended for profiling)"
-        echo "  --flamegraph   Enable flamegraph generation (requires profiling feature)"
-        echo "  -h, --help     Show this help message"
-        echo ""
-        echo "Environment variables:"
-        echo "  CLAUDIUS_PROFILE=1  Enable detailed timing output"
-        echo "  RUST_LOG=debug      Enable debug logging"
-        echo ""
-        echo "Examples:"
-        echo "  # Profile the run command with timing details"
-        echo "  $0 -- run -- echo hello"
-        echo ""
-        echo "  # Profile with release build and debug logging"
-        echo "  $0 --release -- run -- npm start"
-        echo ""
-        echo "  # Generate flamegraph (requires profiling feature)"
-        echo "  $0 --release --flamegraph -- run -- ./slow-command.sh"
+        cat <<'HELP'
+Usage: scripts/profile.sh [--release] [--pprof] -- <claudius arguments>
+
+    --release     Run an optimized build.
+    --pprof       Use the optimized profiling build with debug symbols.
+    --flamegraph  Deprecated alias for --pprof.
+    -h, --help    Show this help.
+
+Use synthetic inputs. Logs can include 1Password reference names.
+The build uses Cargo and jq, both available in nix develop.
+With --pprof, secrets run profiles Claudius while it waits for the child.
+Open profile-run-command-<unix-seconds>.pb in the working directory with pprof.
+
+Examples:
+    just profile -- secrets run -- echo hello
+    just profile-release -- secrets run -- echo hello
+    just profile --pprof -- secrets run -- echo hello
+HELP
         exit 0
         ;;
     --)
@@ -62,68 +46,23 @@ while [[ $# -gt 0 ]]; do
         break
         ;;
     esac
+    shift
 done
 
-# Build the project
-echo -e "${YELLOW}Building claudius in $BUILD_TYPE mode...${NC}"
-
-if [ "$PROFILE_FLAMEGRAPH" = true ]; then
-    echo -e "${BLUE}Building with flamegraph support...${NC}"
-    cargo build --profile=profiling --features=profiling
-    BINARY="$PROJECT_ROOT/target/profiling/claudius"
+if [[ $cpu == true ]]; then
+    build=(--profile profiling --features profiling)
 else
-    if [ "$BUILD_TYPE" = "release" ]; then
-        cargo build --release
-        BINARY="$PROJECT_ROOT/target/release/claudius"
-    else
-        cargo build
-        BINARY="$PROJECT_ROOT/target/debug/claudius"
-    fi
+    build=(--profile "$profile")
 fi
 
-echo -e "${GREEN}Build complete!${NC}"
-echo ""
+# Build in the checkout for rustup, then run from the caller's directory.
+# Ask Cargo for the executable so custom target directories also work.
+binary=$(
+    cd "$project_root"
+    cargo build --locked --bin claudius "${build[@]}" --message-format=json-render-diagnostics |
+        jq -er 'select(.reason == "compiler-artifact" and .target.name == "claudius" and .executable != null) | .executable'
+)
 
-# Set profiling environment variables
 export CLAUDIUS_PROFILE=1
 export RUST_LOG="${RUST_LOG:-info}"
-
-echo -e "${YELLOW}Running with profiling enabled...${NC}"
-echo -e "  CLAUDIUS_PROFILE=$CLAUDIUS_PROFILE"
-echo -e "  RUST_LOG=$RUST_LOG"
-echo ""
-
-# Run the command
-echo -e "${BLUE}Executing: $BINARY $*${NC}"
-echo "================================="
-echo ""
-
-# Capture start time
-START_TIME=$(date +%s)
-
-# Run claudius with all arguments
-"$BINARY" "$@"
-
-# Capture end time
-END_TIME=$(date +%s)
-DURATION=$((END_TIME - START_TIME))
-
-echo ""
-echo "================================="
-echo -e "${GREEN}Total execution time: ${DURATION}s${NC}"
-
-# Check for flamegraph files
-if [ "$PROFILE_FLAMEGRAPH" = true ]; then
-    echo ""
-    echo -e "${YELLOW}Checking for generated flamegraphs...${NC}"
-    FLAMEGRAPHS=$(find . -name "flamegraph-*.svg" -mmin -1 2>/dev/null || true)
-    if [ -n "$FLAMEGRAPHS" ]; then
-        echo -e "${GREEN}Generated flamegraphs:${NC}"
-        echo "$FLAMEGRAPHS"
-    else
-        echo -e "${RED}No flamegraphs generated. Make sure the code uses profile_flamegraph().${NC}"
-    fi
-fi
-
-echo ""
-echo -e "${BLUE}Profiling complete!${NC}"
+time "$binary" "$@"

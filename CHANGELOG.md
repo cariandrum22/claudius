@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The variable expansion demo now runs `claudius secrets run` from any working
+  directory. Build with `just build` or set `CLAUDIUS_BIN` to choose a binary.
+- Use `just profile --pprof -- secrets run -- echo hello` to write a pprof
+  protobuf report. The profiling script uses Cargo and jq from the development
+  shell. It accepts `--flamegraph` as a deprecated alias and no longer searches
+  for SVG files.
+
 ## [0.4.1] - 2027-01-01
 
 ### Changed

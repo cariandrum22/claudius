@@ -18,6 +18,8 @@ mod multi_agent_sync_test;
 mod opencode_sync_test;
 mod parallel_performance_test;
 mod run_command_test;
+#[cfg(unix)]
+mod scripts_test;
 mod secrets_fixture_test;
 mod settings_test;
 mod skills_test;

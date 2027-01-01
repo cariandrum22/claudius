@@ -171,7 +171,7 @@ verbose *ARGS:
 trace *ARGS:
     RUST_LOG=trace cargo run -- "$@"
 
-# Profile the application with timing details
+# Time a command or use --pprof -- secrets run -- <command> for a CPU report
 profile *ARGS:
     ./scripts/profile.sh "$@"
 
