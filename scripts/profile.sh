@@ -26,7 +26,8 @@ Usage: scripts/profile.sh [--release] [--pprof] -- <claudius arguments>
     --flamegraph  Deprecated alias for --pprof.
     -h, --help    Show this help.
 
-Use synthetic inputs. Logs can include 1Password reference names.
+Use only synthetic inputs. Debug and trace logs can include secret values.
+Keep sensitive logs and 1Password references out of shared reports.
 The build uses Cargo and jq, both available in nix develop.
 With --pprof, secrets run profiles Claudius while it waits for the child.
 Open profile-run-command-<unix-seconds>.pb in the working directory with pprof.

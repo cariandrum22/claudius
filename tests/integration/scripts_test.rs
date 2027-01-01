@@ -39,6 +39,7 @@ mod tests {
             .assert()
             .success()
             .stdout(predicate::str::contains("--pprof -- secrets run --"))
+            .stdout(predicate::str::contains("secret values"))
             .stdout(predicate::str::contains("profile-run-command-"))
             .stdout(predicate::str::contains(".pb"));
     }
